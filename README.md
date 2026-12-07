@@ -872,7 +872,7 @@ The role ships four [Molecule](https://molecule.readthedocs.io/) scenarios:
 
 | Scenario | Driver | Validates |
 |----------|--------|-----------|
-| `config-render` | docker | Single-node config/template rendering (proxy, CNI, etcd, CIS, kube-vip, audit, addons, HelmChartConfigs). NOT a running cluster. |
+| `config-render` | docker | Single-node config/template rendering (proxy, CNI, etcd, CIS, kube-vip, audit, raw manifests, addons, HelmChartConfigs, no secret in --diff output, Longhorn prerequisites). NOT a running cluster. |
 | `config-render-ha` | docker | HA kube-vip manifest rendering - DaemonSet kind, svc_enable, RBAC endpointslices, cloud provider, agent token. NOT a running cluster. |
 | `config-render-keepalived` | docker | keepalived.conf VRRP path - unicast, state BACKUP, nopreempt, health scripts, failover.env, kube-vip cleanup. NOT a running cluster. |
 | `cluster` | VM (delegated) | Real RKE2 cluster end-to-end - all nodes Ready, /healthz ok, etcd member count, VIP ports, etcd snapshot key. |
