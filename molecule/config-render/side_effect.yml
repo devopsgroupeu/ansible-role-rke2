@@ -394,8 +394,9 @@
 
 # Longhorn prerequisites: converge.yml leaves them off, so nothing of them may
 # be on the node; turned on they install the iSCSI and NFS clients, load
-# iscsi_tcp at boot and enable iscsid. The container kernel has no iSCSI
-# support, so iscsid cannot stay running here; real hosts prove that.
+# iscsi_tcp at boot and enable and start iscsid. The container kernel has no
+# iSCSI support, so a stand-in replaces the iscsid daemon; real hosts prove
+# the daemon itself.
 - name: Check the Longhorn prerequisites are absent while off
   hosts: server_nodes
   gather_facts: true
@@ -420,6 +421,27 @@
         fail_msg: >-
           installed although off:
           {{ _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list }}
+
+    # Like the mock rke2 binary: the real iscsid exits without kernel iSCSI
+    # support, and the EL unit then fails to start.
+    - name: Create the iscsid drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/iscsid.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Stand in for iscsid, which cannot run in a container
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/iscsid.service.d/molecule.conf
+        mode: "0644"
+        content: |
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStartPre=
+          ExecStart=
+          ExecStart=/bin/true
+          ExecStop=
 
 # A check-mode run (a plan) must not fail on a node that lacks them yet.
 # ansible_check_mode follows --check only, so this runs as its own playbook.
@@ -470,6 +492,12 @@
       changed_when: false
       failed_when: false
 
+    - name: Read whether iscsid is active
+      ansible.builtin.command: systemctl is-active iscsid.service # noqa: command-instead-of-module
+      register: _iscsid_active
+      changed_when: false
+      failed_when: false
+
     - name: Read the iSCSI initiator name
       ansible.builtin.slurp:
         src: /etc/iscsi/initiatorname.iscsi
@@ -481,8 +509,9 @@
           - _longhorn_packages[ansible_facts['os_family']] | reject('in', ansible_facts.packages) | list | length == 0
           - (_longhorn_modules.content | b64decode) is search('(?m)^iscsi_tcp$')
           - _iscsid_enabled.stdout == 'enabled'
+          - _iscsid_active.stdout == 'active'
           - (_initiator_name.content | b64decode) is search('(?m)^InitiatorName=iqn[.]')
         fail_msg: >-
           missing packages
           {{ _longhorn_packages[ansible_facts['os_family']] | reject('in', ansible_facts.packages) | list }},
-          iscsid {{ _iscsid_enabled.stdout }}
+          iscsid {{ _iscsid_enabled.stdout }}/{{ _iscsid_active.stdout }}
