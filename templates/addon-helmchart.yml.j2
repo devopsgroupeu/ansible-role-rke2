@@ -4,11 +4,18 @@ metadata:
   name: {{ item.name | to_json }}
   namespace: kube-system
 spec:
+{# No repo for an oci:// chart or a chart URL: helm-controller runs
+   `helm repo add` whenever repo is set. #}
+{% if item.repo | default('') | length > 0 %}
   repo: {{ item.repo | to_json }}
+{% endif %}
   chart: {{ item.chart | default(item.name) | to_json }}
   version: {{ item.version | default('') | string | to_json }}
   targetNamespace: {{ item.namespace | default(item.name) | to_json }}
   createNamespace: true
+{% if item.timeout is defined %}
+  timeout: {{ item.timeout | string | to_json }}
+{% endif %}
 {% if item.bootstrap is defined %}
   bootstrap: {{ item.bootstrap | bool | lower }}
 {% endif %}
@@ -38,6 +45,10 @@ spec:
 {% for k, v in item['set'].items() %}
     {{ k }}: "{{ v }}"
 {% endfor %}
+{% endif %}
+{# Secrets in kube-system (e.g. from rke2_manifests) whose keys hold values files. #}
+{% if item.valuesSecrets is defined and item.valuesSecrets | length > 0 %}
+  valuesSecrets: {{ item.valuesSecrets | to_json }}
 {% endif %}
 {# item.get: item['values'] falls back to the dict's values() method. #}
 {% if item.get('values') %}

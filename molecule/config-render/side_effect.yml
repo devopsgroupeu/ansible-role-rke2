@@ -339,3 +339,55 @@
 
 - name: Converge with certificate rotation enabled again
   ansible.builtin.import_playbook: converge.yml
+
+# Manifests and addon files can carry secrets: neither a run with --diff nor
+# a check-mode run that changes them may print their content. secret_leak.yml
+# runs as its own ansible-playbook so its whole output can be searched.
+- name: Keep manifest and addon content out of the output
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _leak_run:
+      - "{{ ansible_playbook_python }}"
+      - -m
+      - ansible.cli.playbook
+      - -i
+      - "{{ lookup('ansible.builtin.env', 'MOLECULE_INVENTORY_FILE') }}"
+      - "{{ playbook_dir }}/secret_leak.yml"
+      - --diff
+      - -vvv
+  tasks:
+    - name: Write the files with --diff
+      ansible.builtin.command:
+        argv: "{{ _leak_run + ['-e', 'canary_manifest=leak-manifest-1 canary_set=leak-set-1 canary_values=leak-values-1 canary_hcc=leak-hcc-1'] }}"
+      register: _leak_write
+      changed_when: true
+      failed_when: false
+
+    - name: Change the files in check mode with --diff
+      ansible.builtin.command:
+        argv: "{{ _leak_run + ['--check', '-e', 'canary_manifest=leak-manifest-2 canary_set=leak-set-2 canary_values=leak-values-2 canary_hcc=leak-hcc-2'] }}"
+      register: _leak_check
+      changed_when: true
+      failed_when: false
+
+    - name: Assert both runs changed the files and printed no canary
+      vars:
+        _out: "{{ _leak_write.stdout }}\n{{ _leak_check.stdout }}"
+        _leaks: "{{ _out | regex_findall('leak-[a-z]+-[0-9]') | unique }}"
+      ansible.builtin.assert:
+        that:
+          - _leak_write.rc == 0
+          - _leak_check.rc == 0
+          - _leak_write.stdout is search('changed=[1-9]')
+          - _leak_check.stdout is search('changed=[1-9]')
+          - _leaks | length == 0
+        fail_msg: >-
+          rc {{ _leak_write.rc }}/{{ _leak_check.rc }}, secret content in the
+          output: {{ _leaks }}; output tail: {{ _out[-3000:] }}
+
+    - name: Remove the leak test files
+      ansible.builtin.file:
+        path: /tmp/rke2-leak
+        state: absent
+      delegate_to: "{{ groups['server_nodes'][0] }}"

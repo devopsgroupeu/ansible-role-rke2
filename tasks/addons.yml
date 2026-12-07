@@ -1,7 +1,8 @@
 ---
-# addons.yml - Deploy optional cluster addons via RKE2 HelmChart CRDs
-# RKE2 watches {{ rke2_data_dir }}/server/manifests/ and applies HelmChart resources automatically.
-# Only runs on the first server node.
+# addons.yml - Deploy raw manifests and optional cluster addons via RKE2 HelmChart CRDs
+# RKE2 watches {{ rke2_data_dir }}/server/manifests/ and applies the files automatically.
+# Only runs on the first server node. Manifests and addon files may carry
+# secrets: they are 0600, no_log and kept out of --diff.
 
 - name: Ensure addons manifests directory exists
   ansible.builtin.file:
@@ -11,16 +12,41 @@
     group: root
     mode: "0750"
 
+- name: Assert raw manifest names are safe file names
+  ansible.builtin.assert:
+    that:
+      - rke2_manifests | map(attribute='name') | reject('match', '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$') | list | length == 0
+    fail_msg: >-
+      rke2_manifests names must be lowercase letters, digits, '.' and '-'
+      (they become manifest-<name>.yml): {{ rke2_manifests | map(attribute='name') | join(', ') }}
+    quiet: true
+  when: rke2_manifests | length > 0
+
+- name: Deploy raw manifests
+  ansible.builtin.copy:
+    content: "{{ item.content if item.content is string else item.content | to_nice_yaml(indent=2) }}"
+    dest: "{{ rke2_data_dir }}/server/manifests/manifest-{{ item.name }}.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ rke2_manifests }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  diff: false
+
 - name: Deploy addon HelmChart manifests
   ansible.builtin.template:
     src: addon-helmchart.yml.j2
     dest: "{{ rke2_data_dir }}/server/manifests/addon-{{ item.name }}.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
   loop: "{{ rke2_addons | selectattr('enabled', 'equalto', true) | list }}"
   loop_control:
     label: "{{ item.name }}"
+  no_log: true
+  diff: false
 
 - name: Remove disabled addon HelmChart manifests
   ansible.builtin.file:
@@ -50,8 +76,10 @@
     dest: "{{ rke2_data_dir }}/server/manifests/helmchartconfig-{{ item.name }}.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
   loop: "{{ rke2_helmchartconfigs | default([]) }}"
   loop_control:
     label: "{{ item.name }}"
+  no_log: true
+  diff: false
   when: rke2_helmchartconfigs | default([]) | length > 0

@@ -367,6 +367,28 @@ rke2_ingress_nginx_config: |
 #      externalTrafficPolicy: Local
 
 # ----------------------------------------------------------------------------
+# Raw manifests (optional)
+# ----------------------------------------------------------------------------
+# Kubernetes manifests written as-is to
+# {{ rke2_data_dir }}/server/manifests/manifest-<name>.yml on the first server,
+# which RKE2 applies on start and on change. Meant for Secrets and ConfigMaps
+# that addons need (repository credentials, valuesSecrets, CA bundles).
+# Files are mode 0600 and their content is never logged or shown in --diff.
+# content is a YAML string (several documents allowed) or a mapping.
+# Removing an entry leaves its file; deleting the file does not delete the
+# resources from the cluster.
+rke2_manifests: []
+  # - name: hcloud-secret
+  #   content: |
+  #     apiVersion: v1
+  #     kind: Secret
+  #     metadata:
+  #       name: hcloud
+  #       namespace: kube-system
+  #     stringData:
+  #       token: "{{ vault_hcloud_token }}"
+
+# ----------------------------------------------------------------------------
 # Helm addons (optional)
 # ----------------------------------------------------------------------------
 # Deploy addons via RKE2's built-in HelmChart CRD.

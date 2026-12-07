@@ -301,7 +301,8 @@ rke2_custom_intermediate_ca_key: "{{ lookup('file', 'intermediate-ca.key') | b64
 
 | Variable | Default | Description |
 |---|---|---|
-| `rke2_addons` | `[]` | List of Helm addons to deploy via RKE2's built-in HelmChart CRD. |
+| `rke2_manifests` | `[]` | Raw manifests (`{name, content}`) written to `<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the first server, mode 0600, content never logged or shown in `--diff`. `content` is a YAML string or a mapping. |
+| `rke2_addons` | `[]` | List of Helm addons to deploy via RKE2's built-in HelmChart CRD. Files are mode 0600, content never logged or shown in `--diff`. |
 | `rke2_addons_delete_on_disable` | `false` | When `true`, disabling an addon (`enabled: false`) also runs `kubectl delete helmchart <name> -n kube-system`, uninstalling the running release. Default `false` only removes the manifest file. |
 | `rke2_helmchartconfigs` | `[]` | `HelmChartConfig` overrides for RKE2 bundled charts. Each entry needs `name` (bundled chart name) and `valuesContent` (YAML string of Helm values). |
 
@@ -311,11 +312,13 @@ Each `rke2_addons` entry supports:
 |---|---|---|
 | `name` | Yes | Addon identifier (used as manifest filename). |
 | `enabled` | Yes | `true` to deploy, `false` to remove. |
-| `repo` | Yes | Helm chart repository URL. |
+| `repo` | Yes, unless `chart` is `oci://...` or a chart URL | Helm chart repository URL. |
 | `chart` | No | Chart name (defaults to `name`). |
 | `version` | Yes | Chart version to deploy. |
 | `namespace` | Yes | Target Kubernetes namespace. |
 | `values` | No | Dict of Helm values to pass to the chart. |
+| `valuesSecrets` | No | List of `{name, keys, ignoreUpdates}` Secrets in `kube-system` holding values files. |
+| `timeout` | No | Helm operation timeout, a duration string such as `10m`. |
 
 **Example:**
 

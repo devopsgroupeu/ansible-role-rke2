@@ -253,7 +253,7 @@ Run subsets with `--tags`:
 | `rke2_proxy` | `/etc/default/rke2-*` proxy env |
 | `rke2_certs` | custom CA + certificate rotation |
 | `rke2_vip` | kube-vip / keepalived VIP |
-| `rke2_addons` | HelmChart addons + HelmChartConfig overrides |
+| `rke2_addons` | Raw manifests, HelmChart addons + HelmChartConfig overrides |
 
 ---
 
@@ -788,17 +788,71 @@ rke2_addons:
 |-----|----------|-------------|
 | `name` | yes | Unique name - used for the manifest filename |
 | `enabled` | yes | `false` removes the manifest file. The running release is NOT uninstalled unless `rke2_addons_delete_on_disable: true` |
-| `repo` | yes | Helm chart repository URL |
+| `repo` | yes, unless `chart` is `oci://...` or a chart URL | Helm chart repository URL. Leave it out for OCI charts: helm-controller runs `helm repo add` whenever it is set |
 | `version` | yes | Chart version to pin |
 | `namespace` | yes | Kubernetes namespace to deploy into |
 | `chart` | no | Chart name inside the repo (defaults to `name`) |
 | `values` | no | Dict of Helm values merged into the HelmChart spec |
+| `valuesSecrets` | no | List of `{name, keys, ignoreUpdates}`: Secrets in `kube-system` whose keys hold Helm values files (e.g. written with `rke2_manifests`), rendered as `spec.valuesSecrets` |
+| `timeout` | no | Helm operation timeout as a duration string (`10m`); helm-controller default is `300s` |
 | `bootstrap` | no | Apply during cluster bootstrap (before kube-apiserver is ready) |
 | `set` | no | Dict of scalar Helm overrides rendered under `spec.set` |
 | `repoCA` | no | PEM CA certificate(s) for the chart repo (air-gap). A value without `BEGIN CERTIFICATE` is treated as a ConfigMap name and rendered as `repoCAConfigMap` (compatibility) |
 | `repoCAConfigMap` | no | Name of a ConfigMap in `kube-system` holding CA certificates for the chart repo |
 | `authSecret` | no | Name of an existing Secret with repo credentials (air-gap Nexus/Harbor) |
 | `failurePolicy` | no | `reinstall` or `abort` on chart failure |
+
+Addon and HelmChartConfig files are written mode `0600`, and their content is
+never logged or shown in `--diff` (values may carry secrets).
+
+An OCI chart whose values come from a Secret:
+
+```yaml
+rke2_addons:
+  - name: hcloud-ccm
+    enabled: true
+    chart: oci://registry.example.com/charts/hcloud-cloud-controller-manager
+    version: "1.39.3"
+    namespace: kube-system
+    bootstrap: true
+    timeout: 10m
+    valuesSecrets:
+      - name: hcloud-ccm-values
+        keys:
+          - values.yaml
+```
+
+### Raw manifests
+
+`rke2_manifests` writes Kubernetes manifests as-is to
+`<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the first server,
+for the Secrets and ConfigMaps addons need (repository credentials,
+`valuesSecrets`, CA bundles). Files are mode `0600` and their content is never
+logged or shown in `--diff`.
+
+```yaml
+rke2_manifests:
+  - name: hcloud-ccm-values
+    content: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: hcloud-ccm-values
+        namespace: kube-system
+      stringData:
+        values.yaml: |
+          env:
+            HCLOUD_TOKEN:
+              value: "{{ vault_hcloud_token }}"
+```
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `name` | yes | Lowercase letters, digits, `.` and `-`; used for the file name |
+| `content` | yes | A YAML string (several documents allowed) or a mapping |
+
+Removing an entry leaves its file in place, and deleting a file does not
+delete the resources from the cluster (RKE2 behaviour).
 
 > **HelmChart vs HelmChartConfig:** use `rke2_addons` to deploy a **new** chart
 > (HelmChart CRD); use `rke2_helmchartconfigs` to override values of a chart

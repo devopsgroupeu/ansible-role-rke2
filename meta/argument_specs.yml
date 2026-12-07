@@ -775,17 +775,32 @@ argument_specs:
       # -----------------------------------------------------------------------
       # Helm addons
       # -----------------------------------------------------------------------
+      rke2_manifests:
+        type: list
+        elements: dict
+        required: false
+        default: []
+        description: >
+          Raw Kubernetes manifests written to
+          <rke2_data_dir>/server/manifests/manifest-<name>.yml on the first
+          server (mode 0600, content never logged or shown in --diff). Each
+          entry needs name (lowercase letters, digits, '.' and '-') and content
+          (a YAML string, several documents allowed, or a mapping).
+
       rke2_addons:
         type: list
         elements: dict
         required: false
         default: []
         description: >
-          List of Helm addons to deploy via RKE2 HelmChart CRDs. Each entry
-          requires: name, enabled (bool), repo, version, namespace. Optional
-          keys: chart (defaults to name), values (dict), set (dict), bootstrap,
-          failurePolicy, authSecret, repoCA (PEM certificates; a value without
-          BEGIN CERTIFICATE is rendered as repoCAConfigMap) and
+          List of Helm addons to deploy via RKE2 HelmChart CRDs (files mode
+          0600, content never logged or shown in --diff). Each entry
+          requires: name, enabled (bool), version, namespace, and repo unless
+          chart is an oci:// reference or a chart URL. Optional keys: chart
+          (defaults to name), values (dict), set (dict), valuesSecrets (list of
+          name, keys, ignoreUpdates), timeout (duration string such as 10m),
+          bootstrap, failurePolicy, authSecret, repoCA (PEM certificates; a
+          value without BEGIN CERTIFICATE is rendered as repoCAConfigMap) and
           repoCAConfigMap (ConfigMap name).
 
       rke2_addons_delete_on_disable:

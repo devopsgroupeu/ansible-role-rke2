@@ -54,6 +54,39 @@
     rke2_traefik_config: |
       service:
         enabled: true
+    # A YAML string (two documents) and a mapping.
+    rke2_manifests:
+      - name: repo-secret
+        content: |
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: repo-secret
+            namespace: kube-system
+          stringData:
+            key: manifest-secret-value
+          ---
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: repo-ca
+            namespace: kube-system
+          data:
+            ca.crt: not-a-secret
+      - name: auth-delegator
+        content:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: eso-auth-delegator
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: system:auth-delegator
+          subjects:
+            - kind: ServiceAccount
+              name: external-secrets
+              namespace: external-secrets
     rke2_addons:
       - name: argocd
         enabled: true
@@ -83,6 +116,21 @@
         version: "2.0.0"
         namespace: cm-ca-addon
         repoCAConfigMap: harbor-ca
+      # OCI chart without repo, values from Secrets and a Helm timeout.
+      - name: oci-addon
+        enabled: true
+        chart: oci://registry.example.com/charts/oci-addon
+        version: "1.2.3"
+        namespace: oci-addon
+        timeout: 15m
+        valuesSecrets:
+          - name: repo-secret
+            keys:
+              - values.yaml
+          - name: optional-values
+            keys:
+              - extra.yaml
+            ignoreUpdates: true
       - name: disabled-addon
         enabled: false
         repo: "https://example.com/helm"

@@ -111,10 +111,13 @@
   tags:
     - rke2_certs
 
-- name: Deploy Helm addons
+- name: Deploy raw manifests and Helm addons
   ansible.builtin.import_tasks: addons.yml
   when:
-    - rke2_addons | default([]) | length > 0 or rke2_helmchartconfigs | default([]) | length > 0
+    - >-
+      rke2_manifests | default([]) | length > 0
+      or rke2_addons | default([]) | length > 0
+      or rke2_helmchartconfigs | default([]) | length > 0
     - inventory_hostname == groups['server_nodes'][0]
   tags:
     - rke2_addons

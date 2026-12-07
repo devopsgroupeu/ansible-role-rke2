@@ -400,6 +400,77 @@
           - "'repoCA' not in _specs[2]"
         fail_msg: "addon repoCA / repoCAConfigMap rendering is wrong: {{ _specs | to_json }}"
 
+    - name: Stat the addon and HelmChartConfig files
+      ansible.builtin.stat:
+        path: "/data/rke2/server/manifests/{{ item }}.yml"
+      loop:
+        - addon-argocd
+        - addon-oci-addon
+        - helmchartconfig-rke2-coredns
+      register: addon_file_stats
+
+    - name: Read the OCI addon manifest
+      ansible.builtin.slurp:
+        src: /data/rke2/server/manifests/addon-oci-addon.yml
+      register: addon_oci_raw
+
+    - name: Assert addon files are 0600 and the OCI addon renders as helm-controller expects
+      vars:
+        _spec: "{{ (addon_oci_raw.content | b64decode | from_yaml).spec }}"
+        _argocd_spec: "{{ (addon_argocd_raw.content | b64decode | from_yaml).spec }}"
+        _expected_values_secrets:
+          - name: repo-secret
+            keys:
+              - values.yaml
+          - name: optional-values
+            keys:
+              - extra.yaml
+            ignoreUpdates: true
+      ansible.builtin.assert:
+        that:
+          - addon_file_stats.results | map(attribute='stat.mode') | unique == ['0600']
+          - _spec.chart == 'oci://registry.example.com/charts/oci-addon'
+          - "'repo' not in _spec"
+          - _spec.version == '1.2.3'
+          - _spec.timeout == '15m'
+          - _spec.valuesSecrets == _expected_values_secrets
+          - _argocd_spec.repo == 'https://argoproj.github.io/argo-helm'
+          - "'timeout' not in _argocd_spec"
+          - "'valuesSecrets' not in _argocd_spec"
+        fail_msg: >-
+          modes {{ addon_file_stats.results | map(attribute='stat.mode') | list }},
+          OCI addon spec {{ _spec | to_json }}
+
+    # --- rke2_manifests: raw manifests, 0600 ---
+    - name: Stat the raw manifests
+      ansible.builtin.stat:
+        path: "/data/rke2/server/manifests/manifest-{{ item }}.yml"
+      loop: &raw_manifests
+        - repo-secret
+        - auth-delegator
+      register: raw_manifest_stats
+
+    - name: Read the raw manifests
+      ansible.builtin.slurp:
+        src: "/data/rke2/server/manifests/manifest-{{ item }}.yml"
+      loop: *raw_manifests
+      register: raw_manifest_raw
+
+    - name: Assert raw manifests are 0600 and keep every document
+      vars:
+        _docs: "{{ raw_manifest_raw.results | map(attribute='content') | map('b64decode') | map('from_yaml_all') | map('list') | list }}"
+      ansible.builtin.assert:
+        that:
+          - raw_manifest_stats.results | map(attribute='stat.mode') | unique == ['0600']
+          - _docs[0] | map(attribute='kind') | list == ['Secret', 'ConfigMap']
+          - _docs[0][0].stringData.key == 'manifest-secret-value'
+          - _docs[1] | length == 1
+          - _docs[1][0].kind == 'ClusterRoleBinding'
+          - _docs[1][0].roleRef.name == 'system:auth-delegator'
+        fail_msg: >-
+          raw manifests: modes {{ raw_manifest_stats.results | map(attribute='stat.mode') | list }},
+          kinds {{ _docs | map('map', attribute='kind') | map('list') | list }}
+
     # --- E12: rke2_helmchartconfigs ---
     - name: Read HelmChartConfig override manifest for rke2-coredns (E12)
       ansible.builtin.slurp:
