@@ -421,6 +421,31 @@
           installed although off:
           {{ _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list }}
 
+# A check-mode run (a plan) must not fail on a node that lacks them yet.
+# ansible_check_mode follows --check only, so this runs as its own playbook.
+- name: Plan the Longhorn prerequisites on a node without them
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Run longhorn_plan.yml with --check
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -m
+          - ansible.cli.playbook
+          - -i
+          - "{{ lookup('ansible.builtin.env', 'MOLECULE_INVENTORY_FILE') }}"
+          - "{{ playbook_dir }}/longhorn_plan.yml"
+          - --check
+      register: _longhorn_plan
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the plan succeeded
+      ansible.builtin.assert:
+        that: _longhorn_plan.rc == 0
+        fail_msg: "{{ _longhorn_plan.stdout[-3000:] }}"
+
 - name: Converge with the Longhorn prerequisites on
   ansible.builtin.import_playbook: converge.yml
   vars:

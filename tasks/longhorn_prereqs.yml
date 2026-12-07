@@ -6,6 +6,16 @@
   ansible.builtin.package:
     name: "{{ _rke2_longhorn_packages[ansible_facts['os_family']] }}"
     state: present
+  register: _rke2_longhorn_packages_result
+
+# Minimal EL images ship without it.
+- name: Ensure the modules-load directory exists
+  ansible.builtin.file:
+    path: /etc/modules-load.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
 
 - name: Load iscsi_tcp at boot
   ansible.builtin.copy:
@@ -25,8 +35,10 @@
     state: restarted
   when: _rke2_longhorn_modules is changed
 
+# In check mode on a new node the packages, and so the unit, are not there yet.
 - name: Enable and start iscsid
   ansible.builtin.systemd_service:
     name: iscsid.service
     enabled: true
     state: started
+  when: not (ansible_check_mode and _rke2_longhorn_packages_result is changed)

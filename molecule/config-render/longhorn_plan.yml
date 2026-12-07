@@ -1,0 +1,13 @@
+---
+# Run by side_effect.yml as a separate ansible-playbook with --check: a plan
+# on a node without the Longhorn prerequisites must not fail.
+- name: Plan the Longhorn prerequisites
+  hosts: server_nodes
+  gather_facts: true
+  tasks:
+    - name: Include the Longhorn prerequisite tasks
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: longhorn_prereqs.yml
+      vars:
+        rke2_longhorn_prerequisites: true
