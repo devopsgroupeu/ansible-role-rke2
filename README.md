@@ -97,7 +97,7 @@ all:
   hosts: all
   become: true
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
     rke2_tls_san:
       - "10.0.0.10"
   roles:
@@ -134,7 +134,7 @@ all:
   hosts: all
   become: true
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
   roles:
     - role: devopsgroupeu.rke2
 ```
@@ -169,7 +169,7 @@ all:
   hosts: all
   become: true
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
     rke2_vip_enabled: true
     rke2_vip_address: "10.0.0.100"
     rke2_vip_interface: "eth0"
@@ -265,7 +265,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `rke2_version` | `v1.36.6+rke2r2` | RKE2 version to install |
+| `rke2_version` | `v1.37.3+rke2r1` | RKE2 version to install |
 | `rke2_cluster_token` | `""` | Pre-shared cluster token. Auto-generated when empty. |
 | `rke2_agent_token` | `""` | Separate token for agent nodes (less privileged than server token) |
 | `rke2_allow_downgrade` | `false` | Allow installing a version older than currently installed |
@@ -608,7 +608,7 @@ the second:
   become: true
   serial: 1
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
   roles:
     - devopsgroupeu.rke2
 
@@ -617,7 +617,7 @@ the second:
   become: true
   serial: 1
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
   roles:
     - devopsgroupeu.rke2
 ```

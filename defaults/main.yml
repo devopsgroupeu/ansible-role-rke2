@@ -8,7 +8,7 @@
 # ----------------------------------------------------------------------------
 # Check available versions: https://github.com/rancher/rke2/releases
 # Explicit version wins. Leave empty and set rke2_channel to track a channel.
-rke2_version: v1.36.6+rke2r2
+rke2_version: v1.37.3+rke2r1
 
 # Install channel used ONLY when rke2_version is empty.
 # Options: stable, latest, or a per-minor channel like "v1.35".

@@ -100,14 +100,14 @@
             name: ansible-role-rke2
             tasks_from: version.yml
           vars:
-            rke2_version: v1.37.2+rke2r1
+            rke2_version: v1.37.3+rke2r1
 
         - name: Include the server tasks
           ansible.builtin.include_role:
             name: ansible-role-rke2
             tasks_from: server.yml
           vars:
-            rke2_version: v1.37.2+rke2r1
+            rke2_version: v1.37.3+rke2r1
             rke2_ingress_controller: ingress-nginx
 
         - name: Fail when the guard did not fire
