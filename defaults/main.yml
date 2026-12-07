@@ -333,6 +333,15 @@ rke2_additional_packages:
   # - htop
 
 # ----------------------------------------------------------------------------
+# Longhorn node prerequisites (optional)
+# ----------------------------------------------------------------------------
+# Install what Longhorn needs on every server and agent: the iSCSI initiator
+# (open-iscsi on Debian/Ubuntu, iscsi-initiator-utils on EL) with iscsid
+# enabled and iscsi_tcp loaded at boot, and the NFSv4 client (nfs-common /
+# nfs-utils) for backups and RWX volumes. Off = the role touches none of it.
+rke2_longhorn_prerequisites: false
+
+# ----------------------------------------------------------------------------
 # Ingress controller
 # ----------------------------------------------------------------------------
 # Rendered as the RKE2 ingress-controller key (servers). RKE2 deploys only the

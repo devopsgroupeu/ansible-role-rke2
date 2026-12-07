@@ -391,3 +391,73 @@
         path: /tmp/rke2-leak
         state: absent
       delegate_to: "{{ groups['server_nodes'][0] }}"
+
+# Longhorn prerequisites: converge.yml leaves them off, so nothing of them may
+# be on the node; turned on they install the iSCSI and NFS clients, load
+# iscsi_tcp at boot and enable iscsid. The container kernel has no iSCSI
+# support, so iscsid cannot stay running here; real hosts prove that.
+- name: Check the Longhorn prerequisites are absent while off
+  hosts: server_nodes
+  gather_facts: true
+  vars: &longhorn_vars
+    _longhorn_packages:
+      Debian: [open-iscsi, nfs-common]
+      RedHat: [iscsi-initiator-utils, nfs-utils]
+  tasks:
+    - name: Collect package facts
+      ansible.builtin.package_facts:
+
+    - name: Stat the iscsi_tcp modules-load file
+      ansible.builtin.stat:
+        path: /etc/modules-load.d/longhorn.conf
+      register: _longhorn_modules_off
+
+    - name: Assert no Longhorn prerequisite is installed
+      ansible.builtin.assert:
+        that:
+          - _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list | length == 0
+          - not _longhorn_modules_off.stat.exists
+        fail_msg: >-
+          installed although off:
+          {{ _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list }}
+
+- name: Converge with the Longhorn prerequisites on
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    rke2_longhorn_prerequisites: true
+
+- name: Check the Longhorn prerequisites
+  hosts: server_nodes
+  gather_facts: true
+  vars: *longhorn_vars
+  tasks:
+    - name: Collect package facts
+      ansible.builtin.package_facts:
+
+    - name: Read the iscsi_tcp modules-load file
+      ansible.builtin.slurp:
+        src: /etc/modules-load.d/longhorn.conf
+      register: _longhorn_modules
+
+    - name: Read whether iscsid is enabled
+      ansible.builtin.command: systemctl is-enabled iscsid.service # noqa: command-instead-of-module
+      register: _iscsid_enabled
+      changed_when: false
+      failed_when: false
+
+    - name: Read the iSCSI initiator name
+      ansible.builtin.slurp:
+        src: /etc/iscsi/initiatorname.iscsi
+      register: _initiator_name
+
+    - name: Assert the Longhorn prerequisites are installed and enabled
+      ansible.builtin.assert:
+        that:
+          - _longhorn_packages[ansible_facts['os_family']] | reject('in', ansible_facts.packages) | list | length == 0
+          - (_longhorn_modules.content | b64decode) is search('(?m)^iscsi_tcp$')
+          - _iscsid_enabled.stdout == 'enabled'
+          - (_initiator_name.content | b64decode) is search('(?m)^InitiatorName=iqn[.]')
+        fail_msg: >-
+          missing packages
+          {{ _longhorn_packages[ansible_facts['os_family']] | reject('in', ansible_facts.packages) | list }},
+          iscsid {{ _iscsid_enabled.stdout }}

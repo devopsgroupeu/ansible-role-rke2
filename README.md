@@ -388,6 +388,12 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 | `rke2_etcd_s3_endpoint_ca` | `""` | Optional CA for a private S3 endpoint: a PEM bundle (written to `/etc/rancher/rke2/etcd-s3-endpoint-ca.pem`, mode 0600), a CA file path on the servers, or base64-encoded PEM |
 | `rke2_etcd_s3_skip_ssl_verify` | `false` | Skip TLS verification of the S3 endpoint (lab/self-signed only) |
 
+### Storage
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `rke2_longhorn_prerequisites` | `false` | Install the Longhorn node prerequisites on servers and agents: `open-iscsi` + `nfs-common` (Debian/Ubuntu) or `iscsi-initiator-utils` + `nfs-utils` (EL), `iscsid` enabled and started, `iscsi_tcp` loaded at boot. `false` touches none of it |
+
 ### Hardening
 
 | Variable | Default | Description |

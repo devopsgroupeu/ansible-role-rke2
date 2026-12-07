@@ -4,6 +4,14 @@
   tags:
     - rke2_setup
 
+- name: Install the Longhorn node prerequisites
+  ansible.builtin.import_tasks: longhorn_prereqs.yml
+  when:
+    - rke2_longhorn_prerequisites | default(false) | bool
+    - "'server_nodes' in group_names or 'agent_nodes' in group_names"
+  tags:
+    - rke2_setup
+
 - name: Apply CIS hardening prerequisites
   ansible.builtin.import_tasks: cis_prep.yml
   when: rke2_cis_profile | default('') | length > 0

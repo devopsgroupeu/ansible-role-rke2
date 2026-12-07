@@ -736,6 +736,17 @@ argument_specs:
           OS packages to install before RKE2. curl and iptables are required.
           Add extras such as jq or htop here.
 
+      rke2_longhorn_prerequisites:
+        type: bool
+        required: false
+        default: false
+        description: >
+          Install the Longhorn node prerequisites on servers and agents: the
+          iSCSI initiator (open-iscsi on Debian/Ubuntu, iscsi-initiator-utils
+          on EL) with iscsid enabled and started and iscsi_tcp loaded at boot,
+          and the NFSv4 client (nfs-common / nfs-utils). false touches none of
+          it.
+
       # -----------------------------------------------------------------------
       # Ingress controller
       # -----------------------------------------------------------------------

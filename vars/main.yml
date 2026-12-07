@@ -63,3 +63,12 @@ _rke2_architecture_map:
   aarch64: arm64
   arm64: arm64
   s390x: s390x
+
+# Packages for rke2_longhorn_prerequisites, per ansible_facts['os_family'].
+_rke2_longhorn_packages:
+  Debian:
+    - open-iscsi
+    - nfs-common
+  RedHat:
+    - iscsi-initiator-utils
+    - nfs-utils

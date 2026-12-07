@@ -1,0 +1,32 @@
+---
+# Node prerequisites of Longhorn's V1 data engine (longhorn.io install
+# requirements): the iSCSI initiator with iscsid running and iscsi_tcp loaded
+# before it starts, and an NFSv4 client for backups and RWX volumes.
+- name: Install the Longhorn iSCSI and NFS clients
+  ansible.builtin.package:
+    name: "{{ _rke2_longhorn_packages[ansible_facts['os_family']] }}"
+    state: present
+
+- name: Load iscsi_tcp at boot
+  ansible.builtin.copy:
+    dest: /etc/modules-load.d/longhorn.conf
+    content: |
+      # Managed by Ansible - ansible-role-rke2
+      iscsi_tcp
+    owner: root
+    group: root
+    mode: "0644"
+  register: _rke2_longhorn_modules
+
+# Not a handler: the module must be loaded before iscsid starts below.
+- name: Load iscsi_tcp now # noqa: no-handler
+  ansible.builtin.systemd_service:
+    name: systemd-modules-load.service
+    state: restarted
+  when: _rke2_longhorn_modules is changed
+
+- name: Enable and start iscsid
+  ansible.builtin.systemd_service:
+    name: iscsid.service
+    enabled: true
+    state: started
