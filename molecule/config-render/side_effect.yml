@@ -187,6 +187,35 @@
             that: ansible_failed_result.msg is search('198[.]51[.]100[.]77 [(]rke2_node_ip[)] is on no network interface')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
+# kube-vip ARPs for the VIP and hands out the ingress range: the VIP must be
+# an IPv4 address outside that range (CIDR or a-b form) and no node address.
+- name: Check the kube-vip VIP input
+  hosts: server_nodes
+  gather_facts: true
+  vars:
+    _cases:
+      - {name: vip inside an a-b range, vip: 10.0.0.210, range: 10.0.0.200-10.0.0.250, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: vip at the start of an a-b range, vip: 10.0.0.200, range: 10.0.0.200-10.0.0.250, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: vip inside a CIDR range, vip: 10.0.0.201, range: 10.0.0.200/29, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: malformed range, vip: 10.0.0.100, range: 10.0.0.200-10.0.0, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: vip not IPv4, vip: "fd00::10", range: "", expect: "must be an IPv4 address"}
+      - {name: vip incomplete, vip: 10.0.0, range: "", expect: "must be an IPv4 address"}
+      - {name: vip is the node address, vip: 10.0.0.5, range: "", node_ip: 10.0.0.5, expect: "is a node address"}
+      - {name: valid a-b range, vip: 10.0.0.100, range: 10.0.0.200-10.0.0.250, node_ip: 10.0.0.5}
+      - {name: valid CIDR range, vip: 10.0.0.100, range: 10.0.0.200/29}
+  tasks:
+    - name: Run every VIP case
+      ansible.builtin.include_tasks: vip_case.yml
+      loop: "{{ _cases }}"
+      loop_control:
+        loop_var: _case
+        label: "{{ _case.name }}"
+
+    - name: Remove the VIP test files
+      ansible.builtin.file:
+        path: /tmp/rke2-vip
+        state: absent
+
 # RKE2 reads registries.yaml only at start: a change and a removal must each
 # restart rke2-server. The last step writes the file again for verify.yml,
 # with a leading comment: a real configuration that starts with a comment

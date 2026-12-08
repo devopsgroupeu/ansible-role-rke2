@@ -102,7 +102,7 @@ rke2_cni_configs:
 | Variable | Default | Description |
 |---|---|---|
 | `rke2_vip_enabled` | `false` | Enable VIP for a stable API endpoint across control plane nodes. |
-| `rke2_vip_address` | `""` | The virtual IP address (e.g. `10.0.0.100`). Added to `tls-san` automatically. |
+| `rke2_vip_address` | `""` | The virtual IPv4 address (e.g. `10.0.0.100`). Added to `tls-san` automatically. The role fails when it is a node address (`ansible_host` or `rke2_node_ip` of a server or agent) or inside `rke2_kubevip_load_balancer_ip_range`. |
 | `rke2_vip_interface` | `""` | Network interface for the VIP on control plane nodes. Empty = the interface that holds `rke2_node_ip` (the role fails when none does), else the interface of the default IPv4 route. |
 | `rke2_vip_manager` | `"kubevip"` | VIP manager: `kubevip` or `keepalived`. |
 | `rke2_agent_server_address` | `""` | Override the server address in the agent `config.yaml` `server` field. Defaults to `rke2_vip_address` (when VIP enabled) or the first server's `ansible_host`. Useful on cloud SDN networks where gratuitous-ARP VIPs are not directly routable. |
@@ -121,7 +121,7 @@ rke2_cni_configs:
 | `rke2_kubevip_cloud_provider_enabled` | `false` | Deploy the kube-vip cloud provider for LoadBalancer-type Services. Requires `rke2_kubevip_load_balancer_ip_range`. |
 | `rke2_kubevip_cloud_provider_image` | `ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.13` | Image for the kube-vip cloud provider StatefulSet. |
 | `rke2_external_ccm_deployed` | `false` | Set `true` only when a third-party cloud controller manager (e.g. hcloud CCM) initialises nodes. The kube-vip cloud provider implements only LoadBalancer Services, so the role refuses `rke2_kubevip_cloud_provider_enabled` with `rke2_disable_cloud_controller: true` unless this is set. |
-| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool for LoadBalancer Services. Accepts CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`). |
+| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool for LoadBalancer Services. Accepts IPv4 CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`); must not hold the VIP. |
 
 **kube-vip example:**
 

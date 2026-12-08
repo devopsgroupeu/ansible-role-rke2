@@ -45,8 +45,9 @@ Ansible role for installing and configuring [RKE2](https://docs.rke2.io/) - Ranc
 
 - ansible-core >= 2.19 on the controller, which needs Python >= 3.11 (2.19),
   >= 3.12 (2.20, 2.21) or >= 3.13 (2.22)
-- The `netaddr` Python library on the controller when
-  `rke2_kubevip_load_balancer_ip_range` is a CIDR (`pip install netaddr`)
+- The `netaddr` Python library on the controller when `rke2_vip_enabled` is
+  true (`pip install netaddr`): the role checks the VIP and the LoadBalancer
+  IP range with `ansible.utils`
 - Target nodes: Ubuntu 22.04 / 24.04, Debian 12 / 13, Rocky Linux 9
 - `become: true` (root access required)
 - For HA: odd number of server nodes (3 recommended), reachable by each other on ports 9345 (join) and 6443 (API)
@@ -281,7 +282,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `rke2_vip_enabled` | `false` | Enable VIP for HA control plane |
-| `rke2_vip_address` | `""` | The VIP IP address |
+| `rke2_vip_address` | `""` | The VIP: a free IPv4 address, no node address (`ansible_host` or `rke2_node_ip` of a server or agent), outside `rke2_kubevip_load_balancer_ip_range` |
 | `rke2_vip_interface` | `""` | Network interface for the VIP. Empty = the interface that holds `rke2_node_ip` (the role fails when none does), else the one of the default IPv4 route |
 | `rke2_vip_manager` | `kubevip` | VIP manager: `kubevip` or `keepalived` |
 | `rke2_kubevip_version` | `v1.3.2` | kube-vip image tag. Since v1.3.0 shared service VIPs are restricted to Services in the same lease |
@@ -292,7 +293,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_kubevip_cloud_provider_enabled` | `false` | Deploy kube-vip cloud provider for LoadBalancer Services |
 | `rke2_kubevip_cloud_provider_image` | `ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.13` | Cloud provider image |
 | `rke2_external_ccm_deployed` | `false` | A third-party CCM initialises nodes; allows the kube-vip cloud provider with `rke2_disable_cloud_controller: true` |
-| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool: CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`) |
+| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool: IPv4 CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`); must not hold the VIP |
 | `rke2_keepalived_router_id` | `51` | VRRP virtual router ID (1-255, unique per subnet) |
 | `rke2_keepalived_priority_master` | `101` | VRRP priority for first server (MASTER) |
 | `rke2_keepalived_priority_backup` | `100` | VRRP priority for additional servers (BACKUP) |
@@ -880,7 +881,7 @@ The role ships four [Molecule](https://molecule.readthedocs.io/) scenarios:
 
 | Scenario | Driver | Validates |
 |----------|--------|-----------|
-| `config-render` | docker | Single-node config/template rendering (proxy, CNI, etcd, CIS, kube-vip, audit, raw manifests, addons, HelmChartConfigs, no secret in --diff output, Longhorn prerequisites). NOT a running cluster. |
+| `config-render` | docker | Single-node config/template rendering (proxy, CNI, etcd, CIS, kube-vip, VIP input checks, node interface detection, Pod Security config, audit, raw manifests, addons, HelmChartConfigs, no secret in --diff output, Longhorn prerequisites). NOT a running cluster. |
 | `config-render-ha` | docker | HA kube-vip manifest rendering - DaemonSet kind, svc_enable, RBAC endpointslices, cloud provider, agent token. NOT a running cluster. |
 | `config-render-keepalived` | docker | keepalived.conf VRRP path - unicast, state BACKUP, nopreempt, health scripts, failover.env, kube-vip cleanup. NOT a running cluster. |
 | `cluster` | VM (delegated) | Real RKE2 cluster end-to-end - all nodes Ready, /healthz ok, etcd member count, VIP ports, etcd snapshot key. |

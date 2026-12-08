@@ -2,18 +2,55 @@
 # VIP configuration for HA control plane
 # Supports kube-vip (DaemonSet via server/manifests) and keepalived (VRRP)
 
+# kube-vip and keepalived bind the VIP as a /32: it must be an IPv4 address.
 - name: Validate VIP configuration
   ansible.builtin.assert:
     that:
-      - rke2_vip_address | length > 0
       - rke2_vip_manager in ['kubevip', 'keepalived']
-      - >-
-        rke2_kubevip_load_balancer_ip_range | length == 0
-        or '/' not in rke2_kubevip_load_balancer_ip_range
-        or not (rke2_vip_address | ansible.utils.ipaddr(rke2_kubevip_load_balancer_ip_range))
+      - (rke2_vip_address | ansible.utils.ipv4('address')) == rke2_vip_address
+      - _rke2_vip_interface | length > 0
     fail_msg: >-
-      rke2_vip_address must be set, rke2_vip_manager must be kubevip|keepalived,
-      and the VIP must NOT fall inside rke2_kubevip_load_balancer_ip_range.
+      rke2_vip_address (now "{{ rke2_vip_address }}") must be an IPv4 address,
+      rke2_vip_manager must be kubevip or keepalived, and the VIP interface
+      must be known: set rke2_vip_interface, or rke2_node_ip to find it.
+    quiet: true
+
+# The node addresses in the inventory: ansible_host and rke2_node_ip of every
+# server and agent, and this host's rke2_node_ip.
+- name: Assert the VIP is no node address
+  vars:
+    _nodes: "{{ groups['server_nodes'] | default([]) + groups['agent_nodes'] | default([]) }}"
+    _node_addresses: >-
+      {{ (_nodes | map('extract', hostvars) | map(attribute='ansible_host', default='') | list
+          + _nodes | map('extract', hostvars) | map(attribute='rke2_node_ip', default='') | map('split', ',') | flatten
+          + rke2_node_ip | default('') | split(','))
+         | map('trim') | list }}
+  ansible.builtin.assert:
+    that: rke2_vip_address not in _node_addresses
+    fail_msg: >-
+      rke2_vip_address {{ rke2_vip_address }} is a node address (ansible_host
+      or rke2_node_ip of a server or agent). The VIP must be a free address.
+    quiet: true
+
+# kube-vip-cloud-provider hands out the range to LoadBalancer Services; the
+# VIP inside it would be given to a Service too.
+- name: Assert the VIP is outside the LoadBalancer IP range
+  vars:
+    _range: "{{ rke2_kubevip_load_balancer_ip_range }}"
+    _ends: "{{ _range.split('-') | map('trim') | map('ansible.utils.ipv4', 'int') | list }}"
+    _vip: "{{ rke2_vip_address | ansible.utils.ipv4('int') }}"
+  ansible.builtin.assert:
+    that: >-
+      (_range | ansible.utils.ipv4 and not (_range | ansible.utils.network_in_network(rke2_vip_address)))
+      if '/' in _range
+      else (_ends | select('integer') | list | length == 2 and not (_ends[0] <= _vip <= _ends[1]))
+    fail_msg: >-
+      rke2_kubevip_load_balancer_ip_range (now "{{ _range }}") must be an IPv4
+      CIDR (192.168.0.200/29) or range (192.168.0.200-192.168.0.250), and
+      rke2_vip_address {{ rke2_vip_address }} must not be inside
+      rke2_kubevip_load_balancer_ip_range.
+    quiet: true
+  when: rke2_kubevip_load_balancer_ip_range | length > 0
 
 # kube-vip-cloud-provider only implements LoadBalancer Services. With the
 # built-in RKE2 CCM disabled and no other CCM, nothing clears the

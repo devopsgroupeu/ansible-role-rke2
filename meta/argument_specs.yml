@@ -225,7 +225,10 @@ argument_specs:
         type: str
         required: false
         default: ""
-        description: Virtual IP address (e.g. 10.0.0.100). Required when rke2_vip_enabled is true.
+        description: >
+          Virtual IPv4 address (e.g. 10.0.0.100). Required when rke2_vip_enabled
+          is true. Must be no node address (ansible_host or rke2_node_ip of a
+          server or agent) and outside rke2_kubevip_load_balancer_ip_range.
 
       rke2_vip_interface:
         type: str
@@ -309,9 +312,10 @@ argument_specs:
         required: false
         default: ""
         description: >
-          IP pool for LoadBalancer-type Services. Accepts CIDR notation
+          IP pool for LoadBalancer-type Services. Accepts IPv4 CIDR notation
           (e.g. 192.168.0.200/29) or a range (e.g. 192.168.0.200-192.168.0.250).
-          Required when rke2_kubevip_cloud_provider_enabled is true.
+          Required when rke2_kubevip_cloud_provider_enabled is true. The role
+          fails when rke2_vip_address is inside it.
 
       rke2_agent_server_address:
         type: str

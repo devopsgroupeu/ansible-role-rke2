@@ -4,5 +4,5 @@ molecule>=25.0.0,<27.0.0
 molecule-plugins[docker]>=23.5.0
 ansible-lint>=25.0.0
 yamllint>=1.35.0,<2.0.0
-# Controller side: ansible.utils.ipaddr (CIDR rke2_kubevip_load_balancer_ip_range)
+# Controller side: ansible.utils IP filters (VIP and LoadBalancer IP range checks)
 netaddr>=1.3.0
