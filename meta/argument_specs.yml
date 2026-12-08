@@ -809,7 +809,7 @@ argument_specs:
           server (mode 0600, content never logged or shown in --diff). Each
           entry needs a unique name (lowercase letters, digits, '.' and '-')
           and content (a YAML string, several documents allowed, a mapping,
-          or a list of documents). Optional state: present (default) or absent, which
+          or a non-empty list of mappings). Optional state: present (default) or absent, which
           removes the file and needs no content.
 
       rke2_addons:

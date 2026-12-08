@@ -20,24 +20,34 @@
     _bad_state: >-
       {{ rke2_manifests | selectattr('state', 'defined') | rejectattr('state', 'in', ['present', 'absent'])
          | map(attribute='name') | list }}
-    _no_content: >-
-      {{ (rke2_manifests | selectattr('state', 'undefined') | list
-          + rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list)
-         | selectattr('content', 'undefined') | map(attribute='name') | list }}
+    _present: >-
+      {{ rke2_manifests | selectattr('state', 'undefined') | list
+         + rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
+    _no_content: "{{ _present | selectattr('content', 'undefined') | map(attribute='name') | list }}"
+    # Content must be a YAML string, a mapping or a non-empty list of mappings.
+    # The names, comma-separated; None when there are none.
+    _bad_content: >-
+      {%- for m in _present if m.content is defined and m.content is not string and m.content is not mapping
+          and (m.content is not sequence or m.content | length == 0 or m.content | reject('mapping') | list | length > 0) -%}
+      {{ m.name }}{{ ', ' if not loop.last }}
+      {%- endfor -%}
   ansible.builtin.assert:
     that:
       - _bad_names | length == 0
       - _names | unique | length == _names | length
       - _bad_state | length == 0
       - _no_content | length == 0
+      - _bad_content | default('', true) | length == 0
     fail_msg: >-
       rke2_manifests: names must be lowercase letters, digits, '.' and '-'
       (they become manifest-<name>.yml) and unique, state present or absent,
-      and every present entry needs content.
+      and every present entry needs content: a YAML string, a mapping or a
+      non-empty list of mappings.
       Bad names: {{ _bad_names | join(', ') }}.
       Duplicate names: {% for n in _names | unique if _names | select('equalto', n) | list | length > 1 %}{{ n }}{{ ', ' if not loop.last }}{% endfor %}.
       Bad state: {{ _bad_state | join(', ') }}.
       Missing content: {{ _no_content | join(', ') }}.
+      Bad content: {{ _bad_content | default('', true) }}.
     quiet: true
   when: rke2_manifests | length > 0
 

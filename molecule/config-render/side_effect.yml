@@ -502,6 +502,12 @@
           - {name: dup, content: *canary}
           - {name: other, content: *canary}
         expect: "Duplicate names: dup[.]"
+      - name: manifest content that is no document
+        manifests:
+          - {name: strings, content: ["apiVersion: v1\nkind: Secret\nstringData: {token: input-canary}"]}
+          - {name: empty-list, content: []}
+          - {name: kept, content: *canary}
+        expect: "Bad content: strings, empty-list[.]"
       - name: unknown manifest state
         manifests:
           - {name: odd, state: removed, content: *canary}

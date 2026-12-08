@@ -301,7 +301,7 @@ rke2_custom_intermediate_ca_key: "{{ lookup('file', 'intermediate-ca.key') | b64
 
 | Variable | Default | Description |
 |---|---|---|
-| `rke2_manifests` | `[]` | Raw manifests (`{name, content, state}`) written to `<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the first server, mode 0600, content never logged or shown in `--diff`. `content` is a YAML string, a mapping or a list of documents. Names must be unique. `state: absent` removes the file (a dropped entry leaves it, and RKE2 re-applies it on restart). |
+| `rke2_manifests` | `[]` | Raw manifests (`{name, content, state}`) written to `<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the first server, mode 0600, content never logged or shown in `--diff`. `content` is a YAML string, a mapping or a non-empty list of mappings. Names must be unique. `state: absent` removes the file (a dropped entry leaves it, and RKE2 re-applies it on restart). |
 | `rke2_addons` | `[]` | List of Helm addons to deploy via RKE2's built-in HelmChart CRD. Files are mode 0600, content never logged or shown in `--diff`. |
 | `rke2_addons_delete_on_disable` | `false` | When `true`, disabling an addon (`enabled: false`) also runs `kubectl delete helmchart <name> -n kube-system`, uninstalling the running release. Default `false` only removes the manifest file. |
 | `rke2_helmchartconfigs` | `[]` | `HelmChartConfig` overrides for RKE2 bundled charts. Each entry needs `name` (bundled chart name) and `valuesContent` (YAML string of Helm values). |
