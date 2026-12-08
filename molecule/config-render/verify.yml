@@ -630,6 +630,7 @@
   gather_facts: false
   vars_files:
     - ../../defaults/main.yml
+    - ../../vars/main.yml
   tasks:
     - name: Render the server config for each ingress choice
       ansible.builtin.template:

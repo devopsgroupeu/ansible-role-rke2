@@ -74,15 +74,23 @@ _rke2_longhorn_packages:
     - iscsi-initiator-utils
     - nfs-utils
 
+# The node IP of this host, as server-config.yml.j2 and agent-config.yml.j2
+# render it: node-ip of its rke2_server_nodes / rke2_agent_nodes entry, else
+# rke2_node_ip.
+_rke2_node_ip: >-
+  {{ ((rke2_server_nodes if 'server_nodes' in group_names else rke2_agent_nodes)
+      | selectattr('host', 'in', [inventory_hostname, ansible_host | default(inventory_hostname)])
+      | map(attribute='node-ip', default=rke2_node_ip) | list + [rke2_node_ip]) | first }}
+
 # The interface kube-vip and keepalived bind the VIP to: rke2_vip_interface,
-# else the one that holds rke2_node_ip (tasks/node_interface.yml), else the
+# else the one that holds _rke2_node_ip (tasks/node_interface.yml), else the
 # one of the default IPv4 route.
 _rke2_vip_interface: >-
   {{ rke2_vip_interface if rke2_vip_interface | default('') | length > 0
      else _rke2_node_interface | default(ansible_facts['default_ipv4']['interface'] | default(''), true) }}
 
 # The values of the CNI HelmChartConfig. Canal gets the interface that holds
-# rke2_node_ip as flannel.iface unless rke2_cni_configs sets one.
+# _rke2_node_ip as flannel.iface unless rke2_cni_configs sets one.
 _rke2_cni_values: >-
   {{ ({'flannel': {'iface': _rke2_node_interface}} if rke2_cni == 'canal' and _rke2_node_interface is defined else {})
      | combine(rke2_cni_configs[rke2_cni] | default({}), recursive=true) }}

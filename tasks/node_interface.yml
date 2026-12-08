@@ -1,9 +1,9 @@
 ---
-# Finds the network interface that holds rke2_node_ip (the first address of a
-# dual-stack value), for kube-vip and canal when their interface is not set.
-- name: Find the network interface that holds rke2_node_ip
+# Finds the network interface that holds _rke2_node_ip (the first address of
+# a dual-stack value), for kube-vip and canal when their interface is not set.
+- name: Find the network interface that holds the node IP
   vars:
-    _address: "{{ rke2_node_ip.split(',')[0] | trim }}"
+    _address: "{{ _rke2_node_ip.split(',')[0] | trim }}"
   ansible.builtin.set_fact:
     _rke2_node_interface: >-
       {%- set found = namespace(device='') -%}
@@ -18,11 +18,12 @@
       {%- endfor -%}
       {{ found.device }}
 
-- name: Fail when no network interface holds rke2_node_ip
+- name: Fail when no network interface holds the node IP
   ansible.builtin.assert:
     that: _rke2_node_interface | length > 0
     fail_msg: >-
-      {{ rke2_node_ip.split(',')[0] | trim }} (rke2_node_ip) is on no network
-      interface of {{ inventory_hostname }}. Set rke2_node_ip to an address of
+      {{ _rke2_node_ip.split(',')[0] | trim }} (the node IP: rke2_node_ip, or
+      node-ip in rke2_server_nodes / rke2_agent_nodes) is on no network
+      interface of {{ inventory_hostname }}. Set the node IP to an address of
       the node, or set rke2_vip_interface and the CNI interface yourself.
     quiet: true

@@ -15,21 +15,23 @@
       must be known: set rke2_vip_interface, or rke2_node_ip to find it.
     quiet: true
 
-# The node addresses in the inventory: ansible_host and rke2_node_ip of every
-# server and agent, and this host's rke2_node_ip.
+# The node addresses in the inventory: ansible_host, rke2_node_ip and the
+# node-ip of rke2_server_nodes / rke2_agent_nodes, and this host's node IP.
 - name: Assert the VIP is no node address
   vars:
     _nodes: "{{ groups['server_nodes'] | default([]) + groups['agent_nodes'] | default([]) }}"
     _node_addresses: >-
       {{ (_nodes | map('extract', hostvars) | map(attribute='ansible_host', default='') | list
           + _nodes | map('extract', hostvars) | map(attribute='rke2_node_ip', default='') | map('split', ',') | flatten
-          + rke2_node_ip | default('') | split(','))
+          + (rke2_server_nodes + rke2_agent_nodes) | map(attribute='node-ip', default='') | map('split', ',') | flatten
+          + _rke2_node_ip | split(','))
          | map('trim') | list }}
   ansible.builtin.assert:
     that: rke2_vip_address not in _node_addresses
     fail_msg: >-
-      rke2_vip_address {{ rke2_vip_address }} is a node address (ansible_host
-      or rke2_node_ip of a server or agent). The VIP must be a free address.
+      rke2_vip_address {{ rke2_vip_address }} is a node address (ansible_host,
+      rke2_node_ip or node-ip of a server or agent). The VIP must be a free
+      address.
     quiet: true
 
 # kube-vip-cloud-provider hands out the range to LoadBalancer Services.

@@ -165,7 +165,8 @@
             that: ansible_failed_result.msg is search('rke2_extra_config sets pod-security-admission-config-file,')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
-- name: Fail clearly when no interface holds rke2_node_ip
+# The per-node node-ip wins over rke2_node_ip, as in config.yaml.
+- name: Fail clearly when no interface holds the node IP
   hosts: server_nodes
   gather_facts: true
   tasks:
@@ -176,15 +177,16 @@
             name: ansible-role-rke2
             tasks_from: node_interface.yml
           vars:
-            rke2_node_ip: 198.51.100.77
+            rke2_server_nodes:
+              - {host: "{{ inventory_hostname }}", node-ip: 198.51.100.77}
 
         - name: Fail when the guard did not fire
           ansible.builtin.fail:
-            msg: an rke2_node_ip on no interface was not rejected
+            msg: a node-ip on no interface was not rejected
       rescue:
         - name: Assert the guard fired and names the address
           ansible.builtin.assert:
-            that: ansible_failed_result.msg is search('198[.]51[.]100[.]77 [(]rke2_node_ip[)] is on no network interface')
+            that: ansible_failed_result.msg is search('198[.]51[.]100[.]77 [(]the node IP. .* is on no network interface')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
 # kube-vip ARPs for the VIP and hands out the ingress range: the VIP must be
@@ -202,6 +204,11 @@
       - {name: vip not IPv4, vip: "fd00::10", range: "", expect: "must be an IPv4 address"}
       - {name: vip incomplete, vip: 10.0.0, range: "", expect: "must be an IPv4 address"}
       - {name: vip is the node address, vip: 10.0.0.5, range: "", node_ip: 10.0.0.5, expect: "is a node address"}
+      - name: vip is the node-ip of another server
+        vip: 10.0.1.11
+        range: ""
+        server_nodes: [{host: other-server, node-ip: 10.0.1.11}]
+        expect: "is a node address"
       - {name: valid a-b range, vip: 10.0.0.100, range: 10.0.0.200-10.0.0.250, node_ip: 10.0.0.5}
       - {name: valid CIDR range, vip: 10.0.0.100, range: 10.0.0.200/29}
   tasks:

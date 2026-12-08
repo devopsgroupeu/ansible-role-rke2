@@ -427,6 +427,7 @@
   # Task vars: they must win over the role defaults loaded from vars_files.
   vars_files:
     - ../../defaults/main.yml
+    - ../../vars/main.yml
   tasks:
     - name: Render the node config with a join address
       ansible.builtin.template:
