@@ -293,7 +293,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_kubevip_cloud_provider_enabled` | `false` | Deploy kube-vip cloud provider for LoadBalancer Services |
 | `rke2_kubevip_cloud_provider_image` | `ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.13` | Cloud provider image |
 | `rke2_external_ccm_deployed` | `false` | A third-party CCM initialises nodes; allows the kube-vip cloud provider with `rke2_disable_cloud_controller: true` |
-| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool: IPv4 CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`); must not hold the VIP |
+| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool: IPv4 CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`, first address not above the last); must not hold the VIP |
 | `rke2_keepalived_router_id` | `51` | VRRP virtual router ID (1-255, unique per subnet) |
 | `rke2_keepalived_priority_master` | `101` | VRRP priority for first server (MASTER) |
 | `rke2_keepalived_priority_backup` | `100` | VRRP priority for additional servers (BACKUP) |

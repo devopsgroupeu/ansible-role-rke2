@@ -32,8 +32,23 @@
       or rke2_node_ip of a server or agent). The VIP must be a free address.
     quiet: true
 
-# kube-vip-cloud-provider hands out the range to LoadBalancer Services; the
-# VIP inside it would be given to a Service too.
+# kube-vip-cloud-provider hands out the range to LoadBalancer Services.
+- name: Assert the LoadBalancer IP range is a CIDR or an a-b range
+  vars:
+    _range: "{{ rke2_kubevip_load_balancer_ip_range }}"
+    _ends: "{{ _range.split('-') | map('trim') | map('ansible.utils.ipv4', 'int') | list }}"
+  ansible.builtin.assert:
+    that: >-
+      ((_range | ansible.utils.ipv4) is truthy) if '/' in _range
+      else (_ends | select('integer') | list | length == 2 and _ends[0] <= _ends[1])
+    fail_msg: >-
+      rke2_kubevip_load_balancer_ip_range (now "{{ _range }}") must be an IPv4
+      CIDR (192.168.0.200/29) or a range whose first address is not above the
+      last (192.168.0.200-192.168.0.250).
+    quiet: true
+  when: rke2_kubevip_load_balancer_ip_range | length > 0
+
+# The VIP inside the range would be given to a Service too.
 - name: Assert the VIP is outside the LoadBalancer IP range
   vars:
     _range: "{{ rke2_kubevip_load_balancer_ip_range }}"
@@ -41,14 +56,13 @@
     _vip: "{{ rke2_vip_address | ansible.utils.ipv4('int') }}"
   ansible.builtin.assert:
     that: >-
-      (_range | ansible.utils.ipv4 and not (_range | ansible.utils.network_in_network(rke2_vip_address)))
+      not (_range | ansible.utils.network_in_network(rke2_vip_address))
       if '/' in _range
-      else (_ends | select('integer') | list | length == 2 and not (_ends[0] <= _vip <= _ends[1]))
+      else not (_ends[0] <= _vip <= _ends[1])
     fail_msg: >-
-      rke2_kubevip_load_balancer_ip_range (now "{{ _range }}") must be an IPv4
-      CIDR (192.168.0.200/29) or range (192.168.0.200-192.168.0.250), and
-      rke2_vip_address {{ rke2_vip_address }} must not be inside
-      rke2_kubevip_load_balancer_ip_range.
+      rke2_vip_address {{ rke2_vip_address }} is inside
+      rke2_kubevip_load_balancer_ip_range ({{ _range }}). The VIP must be
+      outside the LoadBalancer IP range.
     quiet: true
   when: rke2_kubevip_load_balancer_ip_range | length > 0
 

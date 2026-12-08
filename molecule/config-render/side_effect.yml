@@ -197,7 +197,8 @@
       - {name: vip inside an a-b range, vip: 10.0.0.210, range: 10.0.0.200-10.0.0.250, expect: "inside rke2_kubevip_load_balancer_ip_range"}
       - {name: vip at the start of an a-b range, vip: 10.0.0.200, range: 10.0.0.200-10.0.0.250, expect: "inside rke2_kubevip_load_balancer_ip_range"}
       - {name: vip inside a CIDR range, vip: 10.0.0.201, range: 10.0.0.200/29, expect: "inside rke2_kubevip_load_balancer_ip_range"}
-      - {name: malformed range, vip: 10.0.0.100, range: 10.0.0.200-10.0.0, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: malformed range, vip: 10.0.0.100, range: 10.0.0.200-10.0.0, expect: "must be an IPv4 CIDR"}
+      - {name: reversed a-b range, vip: 10.0.0.220, range: 10.0.0.250-10.0.0.200, expect: "must be an IPv4 CIDR"}
       - {name: vip not IPv4, vip: "fd00::10", range: "", expect: "must be an IPv4 address"}
       - {name: vip incomplete, vip: 10.0.0, range: "", expect: "must be an IPv4 address"}
       - {name: vip is the node address, vip: 10.0.0.5, range: "", node_ip: 10.0.0.5, expect: "is a node address"}

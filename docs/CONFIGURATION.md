@@ -121,7 +121,7 @@ rke2_cni_configs:
 | `rke2_kubevip_cloud_provider_enabled` | `false` | Deploy the kube-vip cloud provider for LoadBalancer-type Services. Requires `rke2_kubevip_load_balancer_ip_range`. |
 | `rke2_kubevip_cloud_provider_image` | `ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.13` | Image for the kube-vip cloud provider StatefulSet. |
 | `rke2_external_ccm_deployed` | `false` | Set `true` only when a third-party cloud controller manager (e.g. hcloud CCM) initialises nodes. The kube-vip cloud provider implements only LoadBalancer Services, so the role refuses `rke2_kubevip_cloud_provider_enabled` with `rke2_disable_cloud_controller: true` unless this is set. |
-| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool for LoadBalancer Services. Accepts IPv4 CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`); must not hold the VIP. |
+| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool for LoadBalancer Services. Accepts IPv4 CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`, first address not above the last); must not hold the VIP. |
 
 **kube-vip example:**
 
