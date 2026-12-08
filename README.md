@@ -403,6 +403,11 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 | `rke2_selinux` | `false` | Enable SELinux mode for RKE2 and containerd |
 | `rke2_pod_security_admission_config` | `""` | Pod Security admission config (an `AdmissionConfiguration`, mapping or YAML string), e.g. namespace exemptions from the restricted standard of `rke2_cis_profile: cis`. Written to `/etc/rancher/rke2/pod-security-admission-config.yaml` (0600) on the servers and set as `pod-security-admission-config-file`; replaces RKE2's own config |
 
+> **Swap:** RKE2 runs the kubelet with `failSwapOn: false` (from K3s), so it
+> starts on a node with swap on, and pods do not use swap unless you configure
+> the kubelet's `memorySwap`. The role leaves swap alone; turn it off yourself
+> if your policy needs it.
+
 > **SELinux on EL:** with `rke2_selinux: false` (the default) the role sets
 > SELinux to permissive on RHEL-family nodes. `rke2_selinux: true` keeps the
 > host in its current SELinux mode, installs `container-selinux` and renders
