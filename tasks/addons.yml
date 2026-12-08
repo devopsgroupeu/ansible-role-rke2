@@ -12,13 +12,32 @@
     group: root
     mode: "0750"
 
-- name: Assert raw manifest names are safe file names
+# Only names go into the messages below: entries and addons carry secrets.
+- name: Assert raw manifest entries are complete and unique
+  vars:
+    _names: "{{ rke2_manifests | map(attribute='name') | list }}"
+    _bad_names: "{{ _names | reject('match', '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$') | list }}"
+    _bad_state: >-
+      {{ rke2_manifests | selectattr('state', 'defined') | rejectattr('state', 'in', ['present', 'absent'])
+         | map(attribute='name') | list }}
+    _no_content: >-
+      {{ (rke2_manifests | selectattr('state', 'undefined') | list
+          + rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list)
+         | selectattr('content', 'undefined') | map(attribute='name') | list }}
   ansible.builtin.assert:
     that:
-      - rke2_manifests | map(attribute='name') | reject('match', '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$') | list | length == 0
+      - _bad_names | length == 0
+      - _names | unique | length == _names | length
+      - _bad_state | length == 0
+      - _no_content | length == 0
     fail_msg: >-
-      rke2_manifests names must be lowercase letters, digits, '.' and '-'
-      (they become manifest-<name>.yml): {{ rke2_manifests | map(attribute='name') | join(', ') }}
+      rke2_manifests: names must be lowercase letters, digits, '.' and '-'
+      (they become manifest-<name>.yml) and unique, state present or absent,
+      and every present entry needs content.
+      Bad names: {{ _bad_names | join(', ') }}.
+      Duplicate names: {% for n in _names | unique if _names | select('equalto', n) | list | length > 1 %}{{ n }}{{ ', ' if not loop.last }}{% endfor %}.
+      Bad state: {{ _bad_state | join(', ') }}.
+      Missing content: {{ _no_content | join(', ') }}.
     quiet: true
   when: rke2_manifests | length > 0
 
@@ -29,11 +48,50 @@
     owner: root
     group: root
     mode: "0600"
-  loop: "{{ rke2_manifests }}"
+  loop: >-
+    {{ rke2_manifests | selectattr('state', 'undefined') | list
+       + rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
   loop_control:
     label: "{{ item.name }}"
   no_log: true
   diff: false
+
+# Only the file goes: RKE2 does not delete what it applied from it.
+- name: Remove raw manifests with state absent
+  ansible.builtin.file:
+    path: "{{ rke2_data_dir }}/server/manifests/manifest-{{ item }}.yml"
+    state: absent
+  loop: >-
+    {{ rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
+       | map(attribute='name') | list }}
+
+# helm-controller needs a repo unless the chart is an oci:// reference or a
+# chart URL, and a timeout is a Go duration with a unit ("600" is rejected).
+- name: Assert enabled addons have a chart source and a valid timeout
+  vars:
+    _enabled: "{{ rke2_addons | selectattr('enabled', 'equalto', true) | list }}"
+    _repoless: >-
+      {{ _enabled | selectattr('repo', 'undefined') | list
+         + _enabled | selectattr('repo', 'defined') | selectattr('repo', 'equalto', '') | list }}
+    _no_repo: >-
+      {{ (_repoless | selectattr('chart', 'undefined') | list
+          + _repoless | selectattr('chart', 'defined') | rejectattr('chart', 'match', '^(oci|https?)://') | list)
+         | map(attribute='name') | list }}
+    _timed: "{{ _enabled | selectattr('timeout', 'defined') | list }}"
+    _bad_timeout: >-
+      {{ (_timed | rejectattr('timeout', 'string') | list
+          + _timed | selectattr('timeout', 'string') | rejectattr('timeout', 'match', '^([0-9]+([.][0-9]+)?(ns|us|ms|s|m|h))+$') | list)
+         | map(attribute='name') | list }}
+  ansible.builtin.assert:
+    that:
+      - _no_repo | length == 0
+      - _bad_timeout | length == 0
+    fail_msg: >-
+      rke2_addons: set repo unless chart is an oci:// reference or a chart
+      URL ({{ _no_repo | join(' ') }}), and give timeout as a duration
+      string with a unit such as 10m or 90s ({{ _bad_timeout | join(' ') }}).
+    quiet: true
+  when: rke2_addons | selectattr('enabled', 'equalto', true) | list | length > 0
 
 - name: Deploy addon HelmChart manifests
   ansible.builtin.template:

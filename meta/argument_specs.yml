@@ -797,8 +797,10 @@ argument_specs:
           Raw Kubernetes manifests written to
           <rke2_data_dir>/server/manifests/manifest-<name>.yml on the first
           server (mode 0600, content never logged or shown in --diff). Each
-          entry needs name (lowercase letters, digits, '.' and '-') and content
-          (a YAML string, several documents allowed, or a mapping).
+          entry needs a unique name (lowercase letters, digits, '.' and '-')
+          and content (a YAML string, several documents allowed, or a
+          mapping). Optional state: present (default) or absent, which
+          removes the file and needs no content.
 
       rke2_addons:
         type: list

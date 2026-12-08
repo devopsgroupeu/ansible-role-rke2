@@ -14,7 +14,7 @@ spec:
   targetNamespace: {{ item.namespace | default(item.name) | to_json }}
   createNamespace: true
 {% if item.timeout is defined %}
-  timeout: {{ item.timeout | string | to_json }}
+  timeout: {{ item.timeout | to_json }}
 {% endif %}
 {% if item.bootstrap is defined %}
   bootstrap: {{ item.bootstrap | bool | lower }}

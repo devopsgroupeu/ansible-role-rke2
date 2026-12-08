@@ -387,8 +387,9 @@ rke2_ingress_nginx_config: |
 # that addons need (repository credentials, valuesSecrets, CA bundles).
 # Files are mode 0600 and their content is never logged or shown in --diff.
 # content is a YAML string (several documents allowed) or a mapping.
-# Removing an entry leaves its file; deleting the file does not delete the
-# resources from the cluster.
+# Names must be unique. state: absent removes the file; removing the entry
+# instead leaves it, and RKE2 re-applies it on every server restart.
+# Deleting the file does not delete the resources from the cluster.
 rke2_manifests: []
   # - name: hcloud-secret
   #   content: |

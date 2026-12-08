@@ -392,6 +392,104 @@
         state: absent
       delegate_to: "{{ groups['server_nodes'][0] }}"
 
+# Incomplete addon and manifest input fails before anything is written, and
+# the message names the entries but never their content. state: absent
+# removes a raw manifest file.
+- name: Check addon and manifest input
+  hosts: server_nodes
+  gather_facts: false
+  vars:
+    _secret: &canary
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: input
+      stringData:
+        token: input-canary
+    _cases:
+      - name: addon without repo
+        addons:
+          - {name: no-repo, enabled: true, chart: argo-cd, version: "1.0.0", set: {password: input-canary}}
+          - {name: disabled-no-repo, enabled: false, version: "1.0.0"}
+        expect: "chart URL [(]no-repo[)]"
+      - name: addon with a number as timeout
+        addons:
+          - {name: int-timeout, enabled: true, repo: "https://charts.example.com", version: "1.0.0", timeout: 600}
+          - {name: unitless-timeout, enabled: true, repo: "https://charts.example.com", version: "1.0.0", timeout: "600"}
+        expect: "[(]int-timeout unitless-timeout[)]"
+      - name: manifest without content
+        manifests:
+          - {name: empty}
+          - {name: gone, state: absent}
+        expect: "Missing content: empty[.]"
+      - name: duplicate manifest names
+        manifests:
+          - {name: dup, content: *canary}
+          - {name: dup, content: *canary}
+          - {name: other, content: *canary}
+        expect: "Duplicate names: dup[.]"
+      - name: unknown manifest state
+        manifests:
+          - {name: odd, state: removed, content: *canary}
+        expect: "Bad state: odd[.]"
+      - name: valid input
+        manifests:
+          - {name: kept, content: *canary}
+          - {name: stale, state: absent}
+        addons:
+          - {name: oci, enabled: true, chart: "oci://registry.example.com/charts/oci", version: "1.0.0", timeout: 1h30m}
+          - {name: url, enabled: true, chart: "https://charts.example.com/url-1.0.0.tgz", version: "1.0.0", timeout: 90s}
+  tasks:
+    - name: Create the input test manifests directory
+      ansible.builtin.file:
+        path: /tmp/rke2-input/server/manifests
+        state: directory
+        mode: "0750"
+
+    - name: Write a stale raw manifest for state absent to remove
+      ansible.builtin.copy:
+        dest: /tmp/rke2-input/server/manifests/manifest-stale.yml
+        content: "# stale\n"
+        mode: "0600"
+
+    - name: Run every input case
+      ansible.builtin.include_tasks: addon_input_case.yml
+      loop: "{{ _cases }}"
+      loop_control:
+        loop_var: _case
+        label: "{{ _case.name }}"
+
+    - name: List the files the cases left
+      ansible.builtin.find:
+        paths: /tmp/rke2-input/server/manifests
+      register: _input_files
+
+    - name: Assert only the valid case wrote files and the stale one is gone
+      vars:
+        _names: "{{ _input_files.files | map(attribute='path') | map('basename') | sort }}"
+      ansible.builtin.assert:
+        that: _names == ['addon-oci.yml', 'addon-url.yml', 'manifest-kept.yml']
+        fail_msg: "files left: {{ _names }}"
+
+    - name: Read the chart URL addon
+      ansible.builtin.slurp:
+        src: /tmp/rke2-input/server/manifests/addon-url.yml
+      register: _url_addon
+
+    - name: Assert the chart URL addon has no repo and keeps its timeout
+      vars:
+        _spec: "{{ (_url_addon.content | b64decode | from_yaml).spec }}"
+      ansible.builtin.assert:
+        that:
+          - "'repo' not in _spec"
+          - _spec.timeout == '90s'
+        fail_msg: "{{ _spec | to_json }}"
+
+    - name: Remove the input test files
+      ansible.builtin.file:
+        path: /tmp/rke2-input
+        state: absent
+
 # Longhorn prerequisites: converge.yml leaves them off, so nothing of them may
 # be on the node; turned on they install the iSCSI and NFS clients, load
 # iscsi_tcp at boot and enable and start iscsid. The container kernel has no

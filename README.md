@@ -794,13 +794,13 @@ rke2_addons:
 |-----|----------|-------------|
 | `name` | yes | Unique name - used for the manifest filename |
 | `enabled` | yes | `false` removes the manifest file. The running release is NOT uninstalled unless `rke2_addons_delete_on_disable: true` |
-| `repo` | yes, unless `chart` is `oci://...` or a chart URL | Helm chart repository URL. Leave it out for OCI charts: helm-controller runs `helm repo add` whenever it is set |
+| `repo` | yes, unless `chart` is `oci://...` or a chart URL | Helm chart repository URL. Leave it out for OCI charts: helm-controller runs `helm repo add` whenever it is set. The role fails before writing anything when an enabled addon has neither |
 | `version` | yes | Chart version to pin |
 | `namespace` | yes | Kubernetes namespace to deploy into |
 | `chart` | no | Chart name inside the repo (defaults to `name`) |
 | `values` | no | Dict of Helm values merged into the HelmChart spec |
 | `valuesSecrets` | no | List of `{name, keys, ignoreUpdates}`: Secrets in `kube-system` whose keys hold Helm values files (e.g. written with `rke2_manifests`), rendered as `spec.valuesSecrets` |
-| `timeout` | no | Helm operation timeout as a duration string (`10m`); helm-controller default is `300s` |
+| `timeout` | no | Helm operation timeout as a duration string with a unit (`10m`, `90s`); a bare number such as `600` fails the role. helm-controller default is `300s` |
 | `bootstrap` | no | Apply during cluster bootstrap (before kube-apiserver is ready) |
 | `set` | no | Dict of scalar Helm overrides rendered under `spec.set` |
 | `repoCA` | no | PEM CA certificate(s) for the chart repo (air-gap). A value without `BEGIN CERTIFICATE` is treated as a ConfigMap name and rendered as `repoCAConfigMap` (compatibility) |
@@ -856,11 +856,16 @@ rke2_manifests:
 
 | Key | Required | Description |
 |-----|----------|-------------|
-| `name` | yes | Lowercase letters, digits, `.` and `-`; used for the file name |
-| `content` | yes | A YAML string (several documents allowed) or a mapping |
+| `name` | yes | Unique; lowercase letters, digits, `.` and `-`; used for the file name |
+| `content` | yes, unless `state: absent` | A YAML string (several documents allowed) or a mapping |
+| `state` | no | `present` (default) or `absent`, which removes `manifest-<name>.yml` |
 
-Removing an entry leaves its file in place, and deleting a file does not
-delete the resources from the cluster (RKE2 behaviour).
+The role checks names, `state` and `content` before writing anything and names
+the offending entries (never their content). Removing an entry from the list
+leaves its file in place, and RKE2 re-applies that file on every server
+restart. Set `state: absent` instead, so a stale Secret cannot come back, and
+keep the entry until every server has run. Deleting a file does not delete the
+resources from the cluster (RKE2 behaviour).
 
 > **HelmChart vs HelmChartConfig:** use `rke2_addons` to deploy a **new** chart
 > (HelmChart CRD); use `rke2_helmchartconfigs` to override values of a chart
