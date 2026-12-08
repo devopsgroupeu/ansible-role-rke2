@@ -130,6 +130,10 @@ profile: "{{ rke2_cis_profile }}"
 audit-policy-file: "/etc/rancher/rke2/audit-policy.yaml"
 {% endif %}
 
+{% if rke2_pod_security_admission_config | default('') | length > 0 %}
+pod-security-admission-config-file: "/etc/rancher/rke2/pod-security-admission-config.yaml"
+{% endif %}
+
 {% if rke2_disable_cloud_controller | default(false) | bool %}
 disable-cloud-controller: true
 {% endif %}

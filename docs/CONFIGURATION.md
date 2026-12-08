@@ -447,6 +447,7 @@ rke2_kubelet_args:
 |---|---|---|
 | `rke2_cis_profile` | `""` | Hardening profile, rendered on servers and agents. Options: `cis` (activates RKE2's built-in CIS hardened defaults; the role sets the required kernel parameters live and in `/etc/sysctl.d/60-rke2-cis.conf` before RKE2 starts, and creates the etcd user) or `etcd` (etcd user and group only). |
 | `rke2_selinux` | `false` | Enable SELinux mode in RKE2 and containerd. On RHEL-family nodes the role automatically installs `container-selinux` and leaves the host in its current SELinux mode. When `false` on RHEL, SELinux is set to `permissive`. |
+| `rke2_pod_security_admission_config` | `""` | Pod Security admission config of the API servers: an `AdmissionConfiguration` as a mapping or YAML string (e.g. to exempt namespaces from the restricted standard `cis` enforces). When set, the role writes `/etc/rancher/rke2/pod-security-admission-config.yaml` (mode 0600) on the servers before RKE2 starts, emits `pod-security-admission-config-file` in `config.yaml` (replacing RKE2's own config) and restarts rke2-server on a change. |
 | `rke2_audit_policy` | `""` | Full YAML body of a Kubernetes audit policy. When set, the role deploys `/etc/rancher/rke2/audit-policy.yaml` (mode 0600) and emits `audit-policy-file` in `config.yaml`. |
 
 ```yaml

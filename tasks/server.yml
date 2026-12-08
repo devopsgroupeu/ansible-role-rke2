@@ -114,6 +114,18 @@
   when:
     - rke2_audit_policy | default('') | length > 0
 
+- name: Deploy the Pod Security admission config
+  ansible.builtin.copy:
+    content: >-
+      {{ rke2_pod_security_admission_config if rke2_pod_security_admission_config is string
+         else rke2_pod_security_admission_config | to_nice_yaml(indent=2) }}
+    dest: /etc/rancher/rke2/pod-security-admission-config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart rke2-server
+  when: rke2_pod_security_admission_config | default('') | length > 0
+
 # RKE2 reads etcd-s3-endpoint-ca as a file path or as base64 data, so a PEM
 # bundle is written to a file and the config references the file.
 - name: Write the etcd S3 endpoint CA bundle

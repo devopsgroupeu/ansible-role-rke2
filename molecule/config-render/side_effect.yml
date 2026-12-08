@@ -142,6 +142,29 @@
             that: ansible_failed_result.msg is search('rke2_extra_config sets profile,')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
+- name: Reject the Pod Security config file in rke2_extra_config
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Run the setup tasks with pod-security-admission-config-file in rke2_extra_config
+      block:
+        - name: Include the setup tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: setup.yml
+          vars:
+            rke2_extra_config:
+              pod-security-admission-config-file: /etc/rancher/rke2/pss.yaml
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: rke2_extra_config with pod-security-admission-config-file was not rejected
+      rescue:
+        - name: Assert the collision guard fired and names the key
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('rke2_extra_config sets pod-security-admission-config-file,')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
 # RKE2 reads registries.yaml only at start: a change and a removal must each
 # restart rke2-server. The last step writes the file again for verify.yml,
 # with a leading comment: a real configuration that starts with a comment

@@ -1019,6 +1019,18 @@ argument_specs:
           deploys /etc/rancher/rke2/audit-policy.yaml (mode 0600) and emits
           audit-policy-file in config.yaml.
 
+      rke2_pod_security_admission_config:
+        type: raw
+        required: false
+        default: ""
+        description: >
+          Pod Security admission config of the API servers (an
+          AdmissionConfiguration as a mapping or a YAML string). When set, the
+          role writes /etc/rancher/rke2/pod-security-admission-config.yaml
+          (mode 0600) on the servers before RKE2 starts and emits
+          pod-security-admission-config-file in config.yaml, replacing RKE2's
+          own config. A change restarts rke2-server.
+
       rke2_selinux:
         type: bool
         required: false

@@ -44,6 +44,7 @@ _rke2_managed_config_keys:
   - debug
   - profile
   - audit-policy-file
+  - pod-security-admission-config-file
   - disable-cloud-controller
   - cloud-provider-name
   - selinux

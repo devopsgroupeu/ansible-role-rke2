@@ -297,6 +297,29 @@
         fail_msg: "audit policy file not deployed/referenced correctly"
 
     # --- E3: data_dir parametrisation ---
+    - name: Stat the Pod Security admission config
+      ansible.builtin.stat:
+        path: /etc/rancher/rke2/pod-security-admission-config.yaml
+      register: pss_stat
+
+    - name: Read the Pod Security admission config
+      ansible.builtin.slurp:
+        src: /etc/rancher/rke2/pod-security-admission-config.yaml
+      register: pss_raw
+
+    - name: Assert the Pod Security admission config is 0600 and referenced
+      vars:
+        _pss: "{{ pss_raw.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - pss_stat.stat.mode == '0600'
+          - server_config_parsed['pod-security-admission-config-file'] == '/etc/rancher/rke2/pod-security-admission-config.yaml'
+          - _pss.kind == 'AdmissionConfiguration'
+          - _pss.plugins[0].configuration.exemptions.namespaces == ['argocd', 'longhorn-system']
+        fail_msg: >-
+          mode {{ pss_stat.stat.mode }},
+          config key {{ server_config_parsed['pod-security-admission-config-file'] | default('missing') }}
+
     - name: Stat CNI manifest using rke2_data_dir path (E3)
       ansible.builtin.stat:
         path: /data/rke2/server/manifests/rke2-calico-config.yml

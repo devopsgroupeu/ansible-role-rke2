@@ -400,6 +400,7 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 |----------|---------|-------------|
 | `rke2_cis_profile` | `""` | Hardening profile for servers and agents: `cis` (kernel parameters + etcd user) or `etcd` (etcd user only) |
 | `rke2_selinux` | `false` | Enable SELinux mode for RKE2 and containerd |
+| `rke2_pod_security_admission_config` | `""` | Pod Security admission config (an `AdmissionConfiguration`, mapping or YAML string), e.g. namespace exemptions from the restricted standard of `rke2_cis_profile: cis`. Written to `/etc/rancher/rke2/pod-security-admission-config.yaml` (0600) on the servers and set as `pod-security-admission-config-file`; replaces RKE2's own config |
 
 > **SELinux on EL:** with `rke2_selinux: false` (the default) the role sets
 > SELinux to permissive on RHEL-family nodes. `rke2_selinux: true` keeps the
