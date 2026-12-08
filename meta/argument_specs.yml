@@ -207,8 +207,10 @@ argument_specs:
         description: >
           CNI-specific configuration dict keyed by CNI name. Only used when
           rke2_cni is not 'default'. Example key: calico with nested Helm values.
-          With rke2_cni canal and rke2_node_ip set, flannel.iface defaults to
-          the first server's interface that holds rke2_node_ip.
+          With rke2_cni canal and a node IP set, flannel.iface defaults to the
+          first server's interface that holds the node IP, and the role fails
+          when another node holds its node IP on another interface name.
+          rke2_cni default (canal) gets no flannel.iface; set canal for it.
 
       # -----------------------------------------------------------------------
       # VIP / High Availability
@@ -227,8 +229,9 @@ argument_specs:
         default: ""
         description: >
           Virtual IPv4 address (e.g. 10.0.0.100). Required when rke2_vip_enabled
-          is true. Must be no node address (ansible_host or rke2_node_ip of a
-          server or agent) and outside rke2_kubevip_load_balancer_ip_range.
+          is true. Must be no node address (ansible_host, rke2_node_ip or
+          node-ip of a server or agent) and outside
+          rke2_kubevip_load_balancer_ip_range.
 
       rke2_vip_interface:
         type: str
@@ -236,9 +239,10 @@ argument_specs:
         default: ""
         description: >
           Network interface on the server nodes that carries the VIP. Empty =
-          the interface that holds rke2_node_ip (the role fails when none
-          does), or the interface of the default IPv4 route when rke2_node_ip
-          is empty too.
+          the interface that holds the node IP (rke2_node_ip, or node-ip in
+          rke2_server_nodes; the role fails when none does), or the interface
+          of the default IPv4 route when there is no node IP. With kube-vip
+          all servers must end up with the same interface name.
 
       rke2_vip_manager:
         type: str

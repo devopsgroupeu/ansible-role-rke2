@@ -15,6 +15,27 @@
       must be known: set rke2_vip_interface, or rke2_node_ip to find it.
     quiet: true
 
+# kube-vip is one DaemonSet that every server writes: if the servers differ
+# in the interface, each RKE2 applies another spec and the VIP lands on a
+# missing interface. keepalived is per host and may differ.
+- name: Record the kube-vip interface of this server
+  ansible.builtin.set_fact:
+    _rke2_kubevip_interface: "{{ _rke2_vip_interface }}"
+  when: rke2_vip_manager == 'kubevip'
+
+- name: Assert every server has the kube-vip interface of the first server
+  vars:
+    _first: "{{ hostvars[groups['server_nodes'][0]]['_rke2_kubevip_interface'] | default(_rke2_kubevip_interface) }}"
+  ansible.builtin.assert:
+    that: _rke2_kubevip_interface == _first
+    fail_msg: >-
+      kube-vip runs as one DaemonSet on all servers, but the VIP interface of
+      {{ inventory_hostname }} is {{ _rke2_kubevip_interface }} and that of
+      {{ groups['server_nodes'][0] }} is {{ _first }}. Set rke2_vip_interface
+      to an interface name every server has.
+    quiet: true
+  when: rke2_vip_manager == 'kubevip'
+
 # The node addresses in the inventory: ansible_host, rke2_node_ip and the
 # node-ip of rke2_server_nodes / rke2_agent_nodes, and this host's node IP.
 - name: Assert the VIP is no node address

@@ -161,6 +161,95 @@
             that: ansible_failed_result.msg is search('rke2_external_ccm_deployed')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
+# kube-vip is one DaemonSet for all servers: a server whose VIP interface
+# differs from the first server's must fail.
+- name: Reject servers that differ in the kube-vip interface
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Run the VIP tasks with another interface on rke2-server2
+      block:
+        - name: Include the VIP tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: vip.yml
+          vars:
+            rke2_data_dir: /tmp/rke2-vip
+            rke2_vip_enabled: true
+            rke2_vip_address: "10.0.0.100"
+            rke2_vip_manager: kubevip
+            rke2_vip_interface: "{{ 'eth9' if inventory_hostname == 'rke2-server2' else 'eth0' }}"
+
+        - name: Record that the VIP tasks passed
+          ansible.builtin.set_fact:
+            _vip_msg: ""
+      rescue:
+        - name: Record the VIP failure
+          ansible.builtin.set_fact:
+            _vip_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Assert only rke2-server2 failed and the message names both interfaces
+      ansible.builtin.assert:
+        that: >-
+          (_vip_msg is search('interface of rke2-server2 is eth9 and that of rke2-server1 is eth0'))
+          if inventory_hostname == 'rke2-server2' else (_vip_msg == '')
+        fail_msg: "unexpected result: {{ _vip_msg }}"
+
+    - name: Remove the VIP test files
+      ansible.builtin.file:
+        path: /tmp/rke2-vip
+        state: absent
+
+# Canal's flannel.iface comes from the first server and applies to every node:
+# a node that holds its node IP on another interface name must fail.
+- name: Reject nodes that differ in the canal interface
+  hosts: server_nodes:agent_nodes
+  gather_facts: false
+  vars:
+    _test_iface: "{{ 'cnb0' if inventory_hostname in groups['agent_nodes'] else 'cna0' }}"
+    _test_ip: "192.168.77.{{ 11 + ansible_play_hosts_all.index(inventory_hostname) }}"
+  tasks:
+    - name: Put the node IP on a dummy interface (cna0 on servers, cnb0 on agents)
+      ansible.builtin.command: >-
+        sh -c 'ip link add {{ _test_iface }} type dummy
+        && ip addr add {{ _test_ip }}/24 dev {{ _test_iface }}
+        && ip link set {{ _test_iface }} up'
+      changed_when: true
+
+    - name: Gather the network facts
+      ansible.builtin.setup:
+        gather_subset: [network]
+
+    - name: Run the interface detection with canal
+      block:
+        - name: Include the node interface tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: node_interface.yml
+          vars:
+            rke2_cni: canal
+            rke2_cni_configs: {}
+            rke2_node_ip: "{{ _test_ip }}"
+
+        - name: Record that the detection passed
+          ansible.builtin.set_fact:
+            _canal_msg: ""
+      rescue:
+        - name: Record the detection failure
+          ansible.builtin.set_fact:
+            _canal_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+    - name: Assert only the agent failed and the message names its interface
+      ansible.builtin.assert:
+        that: >-
+          (_canal_msg is search('node IP of rke2-agent1 is on cnb0'))
+          if inventory_hostname in groups['agent_nodes'] else (_canal_msg == '')
+        fail_msg: "unexpected result: {{ _canal_msg }}"
+
+    - name: Remove the dummy interface
+      ansible.builtin.command: ip link del {{ _test_iface }}
+      changed_when: true
+
 # The agent's container hostname (rke2-agent1-host) differs from the name it
 # registers with (inventory_hostname), so a hostname-based name would be wrong.
 - name: Rolling restart of an agent uses its registered node name

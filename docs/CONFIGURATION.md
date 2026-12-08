@@ -81,7 +81,7 @@ rke2_no_proxy: "localhost,127.0.0.1,10.0.0.0/8,192.168.0.0/16"
 
 | Variable | Default | Description |
 |---|---|---|
-| `rke2_cni` | `"default"` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, or `default` (canal). |
+| `rke2_cni` | `"default"` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, or `default` (canal). Only `canal` gets the `flannel.iface` default from the node IP. |
 | `rke2_cni_configs` | `{}` | CNI-specific HelmChartConfig values. Keyed by CNI name. |
 
 **Example - Calico with jumbo frames:**
@@ -102,8 +102,8 @@ rke2_cni_configs:
 | Variable | Default | Description |
 |---|---|---|
 | `rke2_vip_enabled` | `false` | Enable VIP for a stable API endpoint across control plane nodes. |
-| `rke2_vip_address` | `""` | The virtual IPv4 address (e.g. `10.0.0.100`). Added to `tls-san` automatically. The role fails when it is a node address (`ansible_host` or `rke2_node_ip` of a server or agent) or inside `rke2_kubevip_load_balancer_ip_range`. |
-| `rke2_vip_interface` | `""` | Network interface for the VIP on control plane nodes. Empty = the interface that holds `rke2_node_ip` (the role fails when none does), else the interface of the default IPv4 route. |
+| `rke2_vip_address` | `""` | The virtual IPv4 address (e.g. `10.0.0.100`). Added to `tls-san` automatically. The role fails when it is a node address (`ansible_host`, `rke2_node_ip` or `node-ip` of a server or agent) or inside `rke2_kubevip_load_balancer_ip_range`. |
+| `rke2_vip_interface` | `""` | Network interface for the VIP on control plane nodes. Empty = the interface that holds the node IP (`rke2_node_ip`, or `node-ip` of the node in `rke2_server_nodes`/`rke2_agent_nodes`) (the role fails when none does), else the interface of the default IPv4 route. With kube-vip all servers must end up with the same interface name, or the role fails. |
 | `rke2_vip_manager` | `"kubevip"` | VIP manager: `kubevip` or `keepalived`. |
 | `rke2_agent_server_address` | `""` | Override the server address in the agent `config.yaml` `server` field. Defaults to `rke2_vip_address` (when VIP enabled) or the first server's `ansible_host`. Useful on cloud SDN networks where gratuitous-ARP VIPs are not directly routable. |
 | `rke2_server_join_address` | `""` | Fixed registration address (host or IP, port 9345) for additional servers and agents, e.g. a load balancer or DNS name, so new servers can join while the first server is down. That needs `rke2_cluster_token`: an auto-generated token is read from the first server's node-token, so the first server must be reachable otherwise. While any server is down, the restart handler refuses to restart the joining server (see `rke2_handler_wait_for_ready`). Agents still prefer `rke2_agent_server_address` and the VIP. Empty uses the first server's `ansible_host`. |
@@ -174,7 +174,7 @@ rke2_keepalived_auth_pass: "s3cur3pw"
 | `rke2_service_cidr` | `""` | Service network CIDR. RKE2 default: `10.43.0.0/16`. |
 | `rke2_cluster_domain` | `""` | Cluster domain (e.g. `cluster.example.net`). Defaults to `cluster.local` when empty. |
 | `rke2_cluster_dns` | `""` | Override the cluster DNS service IP. Must fall inside `rke2_service_cidr`. Empty = RKE2 default. |
-| `rke2_node_ip` | `""` | Global node-ip advertised to Kubernetes. Per-node value in `rke2_server_nodes`/`rke2_agent_nodes` overrides this. Empty = auto-detect. When set, the interface that holds it (first address of a dual-stack value) is the default for `rke2_vip_interface` and, with `rke2_cni: canal`, for flannel's `iface`. |
+| `rke2_node_ip` | `""` | Global node-ip advertised to Kubernetes. Per-node value in `rke2_server_nodes`/`rke2_agent_nodes` overrides this. Empty = auto-detect. When set (here or per node), the interface that holds it (first address of a dual-stack value) is the default for `rke2_vip_interface` and, with `rke2_cni: canal`, for flannel's `iface`; all nodes must hold it on the same interface name. |
 | `rke2_node_external_ip` | `""` | Global node-external-ip. Per-node value overrides this. Empty = not set. |
 | `rke2_disable_kube_proxy` | `false` | Disable kube-proxy entirely (e.g. Cilium in kube-proxy replacement mode). |
 
