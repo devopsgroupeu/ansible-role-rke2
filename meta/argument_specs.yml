@@ -744,8 +744,10 @@ argument_specs:
           Install the Longhorn node prerequisites on servers and agents: the
           iSCSI initiator (open-iscsi on Debian/Ubuntu, iscsi-initiator-utils
           on EL) with iscsid enabled and started and iscsi_tcp loaded at boot,
-          and the NFSv4 client (nfs-common / nfs-utils). false touches none of
-          it.
+          and the NFSv4 client (nfs-common / nfs-utils). It also blacklists
+          sd* devices (Longhorn volumes) for multipathd in
+          /etc/multipath/conf.d/longhorn.conf and restarts multipathd only
+          if it is running. false touches none of it.
 
       # -----------------------------------------------------------------------
       # Ingress controller

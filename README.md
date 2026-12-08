@@ -392,7 +392,7 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `rke2_longhorn_prerequisites` | `false` | Install the Longhorn node prerequisites on servers and agents: `open-iscsi` + `nfs-common` (Debian/Ubuntu) or `iscsi-initiator-utils` + `nfs-utils` (EL), `iscsid` enabled and started, `iscsi_tcp` loaded at boot. `false` touches none of it |
+| `rke2_longhorn_prerequisites` | `false` | Install the Longhorn node prerequisites on servers and agents: `open-iscsi` + `nfs-common` (Debian/Ubuntu) or `iscsi-initiator-utils` + `nfs-utils` (EL), `iscsid` enabled and started, `iscsi_tcp` loaded at boot, `multipathd` kept off `sd*` devices (Longhorn volumes) by `/etc/multipath/conf.d/longhorn.conf`. Hosts that need multipath on `sd*` disks (SAN) must leave this off. `false` touches none of it |
 
 ### Hardening
 

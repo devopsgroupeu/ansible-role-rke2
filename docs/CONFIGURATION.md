@@ -372,7 +372,7 @@ rke2_private_registries_config: |
 | Variable | Default | Description |
 |---|---|---|
 | `rke2_additional_packages` | `[curl, iptables]` | System packages installed before RKE2. `curl` and `iptables` are required. |
-| `rke2_longhorn_prerequisites` | `false` | Install the Longhorn node prerequisites on servers and agents: the iSCSI initiator (`open-iscsi` on Debian/Ubuntu, `iscsi-initiator-utils` on EL) with `iscsid` enabled and started and `iscsi_tcp` loaded at boot (`/etc/modules-load.d/longhorn.conf`), and the NFSv4 client (`nfs-common` / `nfs-utils`). `false` touches none of it. |
+| `rke2_longhorn_prerequisites` | `false` | Install the Longhorn node prerequisites on servers and agents: the iSCSI initiator (`open-iscsi` on Debian/Ubuntu, `iscsi-initiator-utils` on EL) with `iscsid` enabled and started and `iscsi_tcp` loaded at boot (`/etc/modules-load.d/longhorn.conf`), and the NFSv4 client (`nfs-common` / `nfs-utils`). It also writes `/etc/multipath/conf.d/longhorn.conf`, which keeps `multipathd` off `sd*` devices (Longhorn volumes), and restarts `multipathd` only if it is running. `false` touches none of it. |
 
 ---
 

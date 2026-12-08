@@ -1,7 +1,9 @@
 ---
 # Node prerequisites of Longhorn's V1 data engine (longhorn.io install
 # requirements): the iSCSI initiator with iscsid running and iscsi_tcp loaded
-# before it starts, and an NFSv4 client for backups and RWX volumes.
+# before it starts, an NFSv4 client for backups and RWX volumes, and
+# multipathd kept off Longhorn's sd* devices (Longhorn preflight check and
+# kb/troubleshooting-volume-with-multipath).
 - name: Install the Longhorn iSCSI and NFS clients
   ansible.builtin.package:
     name: "{{ _rke2_longhorn_packages[ansible_facts['os_family']] }}"
@@ -46,3 +48,38 @@
     enabled: true
     state: started
   when: not (ansible_check_mode and _rke2_longhorn_packages_result is changed)
+
+# A drop-in instead of /etc/multipath.conf, which Ubuntu ships with its own
+# defaults; multipath-tools merges the blacklist sections. Harmless where
+# multipath-tools is not installed.
+- name: Ensure the multipath drop-in directory exists
+  ansible.builtin.file:
+    path: /etc/multipath/conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep multipathd off Longhorn devices
+  ansible.builtin.copy:
+    dest: /etc/multipath/conf.d/longhorn.conf
+    content: |
+      # Managed by Ansible - ansible-role-rke2
+      # Longhorn volumes are sd* devices; multipathd must not claim them.
+      blacklist {
+          devnode "^sd[a-z0-9]+"
+      }
+    owner: root
+    group: root
+    mode: "0644"
+  register: _rke2_longhorn_multipath
+
+# Not a handler, like iscsi_tcp above. A stopped or missing multipathd reads
+# the file when it starts.
+- name: Restart multipathd to apply the blacklist # noqa: no-handler
+  ansible.builtin.systemd_service:
+    name: multipathd.service
+    state: restarted
+  when:
+    - _rke2_longhorn_multipath is changed
+    - (ansible_facts.services | default({})).get('multipathd.service', {}).get('state') == 'running'

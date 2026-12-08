@@ -413,11 +413,17 @@
         path: /etc/modules-load.d/longhorn.conf
       register: _longhorn_modules_off
 
+    - name: Stat the multipath drop-in
+      ansible.builtin.stat:
+        path: /etc/multipath/conf.d/longhorn.conf
+      register: _longhorn_multipath_off
+
     - name: Assert no Longhorn prerequisite is installed
       ansible.builtin.assert:
         that:
           - _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list | length == 0
           - not _longhorn_modules_off.stat.exists
+          - not _longhorn_multipath_off.stat.exists
         fail_msg: >-
           installed although off:
           {{ _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list }}
@@ -503,9 +509,16 @@
         src: /etc/iscsi/initiatorname.iscsi
       register: _initiator_name
 
+    - name: Read the multipath drop-in
+      ansible.builtin.slurp:
+        src: /etc/multipath/conf.d/longhorn.conf
+      register: _longhorn_multipath
+
     - name: Assert the Longhorn prerequisites are installed and enabled
       ansible.builtin.assert:
         that:
+          - "'blacklist {' in (_longhorn_multipath.content | b64decode)"
+          - "'devnode \"^sd[a-z0-9]+\"' in (_longhorn_multipath.content | b64decode)"
           - _longhorn_packages[ansible_facts['os_family']] | reject('in', ansible_facts.packages) | list | length == 0
           - (_longhorn_modules.content | b64decode) is search('(?m)^iscsi_tcp$')
           - _iscsid_enabled.stdout == 'enabled'
