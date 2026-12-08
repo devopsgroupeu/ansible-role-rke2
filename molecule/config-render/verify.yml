@@ -458,6 +458,7 @@
       loop: &raw_manifests
         - repo-secret
         - auth-delegator
+        - object-store
       register: raw_manifest_stats
 
     - name: Read the raw manifests
@@ -477,6 +478,8 @@
           - _docs[1] | length == 1
           - _docs[1][0].kind == 'ClusterRoleBinding'
           - _docs[1][0].roleRef.name == 'system:auth-delegator'
+          - _docs[2] | map(attribute='kind') | list == ['Service', 'EndpointSlice']
+          - _docs[2][1].endpoints[0].addresses == ['192.168.10.21']
         fail_msg: >-
           raw manifests: modes {{ raw_manifest_stats.results | map(attribute='stat.mode') | list }},
           kinds {{ _docs | map('map', attribute='kind') | map('list') | list }}

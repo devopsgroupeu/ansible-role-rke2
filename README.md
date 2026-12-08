@@ -857,7 +857,7 @@ rke2_manifests:
 | Key | Required | Description |
 |-----|----------|-------------|
 | `name` | yes | Unique; lowercase letters, digits, `.` and `-`; used for the file name |
-| `content` | yes, unless `state: absent` | A YAML string (several documents allowed) or a mapping |
+| `content` | yes, unless `state: absent` | A YAML string (several documents allowed), a mapping, or a list of documents (mappings) |
 | `state` | no | `present` (default) or `absent`, which removes `manifest-<name>.yml` |
 
 The role checks names, `state` and `content` before writing anything and names

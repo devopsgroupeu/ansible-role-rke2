@@ -43,7 +43,10 @@
 
 - name: Deploy raw manifests
   ansible.builtin.copy:
-    content: "{{ item.content if item.content is string else item.content | to_nice_yaml(indent=2) }}"
+    # A YAML string, a mapping or a list of documents.
+    content: "{{ item.content if item.content is string
+      else item.content | to_nice_yaml(indent=2) if item.content is mapping
+      else item.content | map('to_nice_yaml', indent=2) | join('---\n') }}"
     dest: "{{ rke2_data_dir }}/server/manifests/manifest-{{ item.name }}.yml"
     owner: root
     group: root
