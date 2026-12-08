@@ -808,8 +808,10 @@ rke2_addons:
 | `authSecret` | no | Name of an existing Secret with repo credentials (air-gap Nexus/Harbor) |
 | `failurePolicy` | no | `reinstall` or `abort` on chart failure |
 
-Addon and HelmChartConfig files are written mode `0600`, and their content is
-never logged or shown in `--diff` (values may carry secrets).
+Addon and HelmChartConfig files (`rke2_addons`, `rke2_helmchartconfigs`, and
+the `rke2_traefik_config` and `rke2_ingress_nginx_config` overrides) are written
+mode `0600`, and their content is never logged or shown in `--diff` (values may
+carry secrets).
 
 An OCI chart whose values come from a Secret:
 

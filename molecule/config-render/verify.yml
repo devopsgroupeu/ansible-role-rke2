@@ -352,6 +352,16 @@
           - "'service' in (traefik_cfg_raw.content | b64decode)"
         fail_msg: "Traefik HelmChartConfig not rendered at rke2-traefik-config.yml (E9)"
 
+    - name: Stat Traefik HelmChartConfig manifest
+      ansible.builtin.stat:
+        path: /data/rke2/server/manifests/rke2-traefik-config.yml
+      register: traefik_cfg_stat
+
+    - name: Assert Traefik HelmChartConfig is 0600 like the other values files
+      ansible.builtin.assert:
+        that: traefik_cfg_stat.stat.mode == '0600'
+        fail_msg: "rke2-traefik-config.yml is {{ traefik_cfg_stat.stat.mode }}, expected 0600"
+
     - name: Assert traefik is selected with ingress-controller, not via disable (E9)
       ansible.builtin.assert:
         that:

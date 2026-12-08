@@ -233,7 +233,10 @@
     dest: "{{ rke2_data_dir }}/server/manifests/rke2-ingress-nginx-config.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
+  # Values may carry secrets, like the rke2_helmchartconfigs files.
+  no_log: true
+  diff: false
   when:
     - rke2_ingress_controller in ['ingress-nginx', 'ingress-nginx+traefik']
     - rke2_ingress_nginx_config is defined
@@ -247,7 +250,10 @@
     dest: "{{ rke2_data_dir }}/server/manifests/rke2-traefik-config.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
+  # Values may carry secrets, like the rke2_helmchartconfigs files.
+  no_log: true
+  diff: false
   when:
     - rke2_ingress_controller in ['traefik', 'ingress-nginx+traefik']
     - rke2_traefik_config | trim | length > 0
