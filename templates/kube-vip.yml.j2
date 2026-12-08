@@ -37,7 +37,7 @@ spec:
             - name: address
               value: "{{ rke2_vip_address }}"
             - name: vip_interface
-              value: "{{ rke2_vip_interface }}"
+              value: "{{ _rke2_vip_interface }}"
             - name: vip_nodename
               valueFrom:
                 fieldRef:

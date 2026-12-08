@@ -282,7 +282,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 |----------|---------|-------------|
 | `rke2_vip_enabled` | `false` | Enable VIP for HA control plane |
 | `rke2_vip_address` | `""` | The VIP IP address |
-| `rke2_vip_interface` | `eth0` | Network interface for VIP |
+| `rke2_vip_interface` | `""` | Network interface for the VIP. Empty = the interface that holds `rke2_node_ip` (the role fails when none does), else the one of the default IPv4 route |
 | `rke2_vip_manager` | `kubevip` | VIP manager: `kubevip` or `keepalived` |
 | `rke2_kubevip_version` | `v1.3.2` | kube-vip image tag. Since v1.3.0 shared service VIPs are restricted to Services in the same lease |
 | `rke2_kubevip_image_repository` | `ghcr.io/kube-vip/kube-vip` | kube-vip image repository (e.g. an internal mirror) |
@@ -313,7 +313,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_cluster_cidr` | `""` | Pod network CIDR (RKE2 default: `10.42.0.0/16`) |
 | `rke2_service_cidr` | `""` | Service network CIDR (RKE2 default: `10.43.0.0/16`) |
 | `rke2_cluster_domain` | `""` | Cluster domain (default: `cluster.local`) |
-| `rke2_cni` | `default` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, `default` |
+| `rke2_cni` | `default` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, `default`. With `canal` and `rke2_node_ip` set, flannel uses the first server's interface that holds `rke2_node_ip` unless `rke2_cni_configs.canal.flannel.iface` is set (the value is cluster-wide, so nodes need the same interface name) |
 | `rke2_disable_kube_proxy` | `false` | Disable kube-proxy (for Cilium kube-proxy replacement) |
 
 ### Proxy

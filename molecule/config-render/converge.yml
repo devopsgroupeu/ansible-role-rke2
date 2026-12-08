@@ -46,6 +46,8 @@
       kind: Policy
       rules:
         - level: Metadata
+    # On priv0 (prepare.yml); kube-vip gets that interface, as
+    # rke2_vip_interface is not set.
     rke2_node_ip: "192.168.10.5"
     rke2_pod_security_admission_config:
       apiVersion: apiserver.config.k8s.io/v1

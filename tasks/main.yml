@@ -64,6 +64,18 @@
   tags:
     - rke2_certs
 
+- name: Find the network interface that holds rke2_node_ip
+  ansible.builtin.import_tasks: node_interface.yml
+  when:
+    - "'server_nodes' in group_names or 'agent_nodes' in group_names"
+    - rke2_node_ip | default('') | length > 0
+    - >-
+      rke2_vip_interface | default('') | length == 0
+      or (rke2_cni == 'canal' and rke2_cni_configs['canal']['flannel']['iface'] | default('') | length == 0)
+  tags:
+    - rke2_setup
+    - rke2_vip
+
 - name: Configure VIP
   ansible.builtin.import_tasks: vip.yml
   when:

@@ -165,6 +165,28 @@
             that: ansible_failed_result.msg is search('rke2_extra_config sets pod-security-admission-config-file,')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
+- name: Fail clearly when no interface holds rke2_node_ip
+  hosts: server_nodes
+  gather_facts: true
+  tasks:
+    - name: Run the interface detection with an address the node does not have
+      block:
+        - name: Include the node interface tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: node_interface.yml
+          vars:
+            rke2_node_ip: 198.51.100.77
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: an rke2_node_ip on no interface was not rejected
+      rescue:
+        - name: Assert the guard fired and names the address
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('198[.]51[.]100[.]77 [(]rke2_node_ip[)] is on no network interface')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
 # RKE2 reads registries.yaml only at start: a change and a removal must each
 # restart rke2-server. The last step writes the file again for verify.yml,
 # with a leading comment: a real configuration that starts with a comment
@@ -594,6 +616,29 @@
       ansible.builtin.assert:
         that: _longhorn_plan.rc == 0
         fail_msg: "{{ _longhorn_plan.stdout[-3000:] }}"
+
+# Canal without a flannel interface gets the one that holds rke2_node_ip.
+- name: Converge with canal
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    rke2_cni: canal
+    rke2_cni_configs: {}
+
+- name: Check canal uses the interface that holds rke2_node_ip
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Read the canal HelmChartConfig
+      ansible.builtin.slurp:
+        src: /data/rke2/server/manifests/rke2-canal-config.yml
+      register: _canal_raw
+
+    - name: Assert flannel uses priv0
+      vars:
+        _values: "{{ (_canal_raw.content | b64decode | from_yaml).spec.valuesContent | from_yaml }}"
+      ansible.builtin.assert:
+        that: _values.flannel.iface == 'priv0'
+        fail_msg: "canal values: {{ _values | to_json }}"
 
 - name: Converge with the Longhorn prerequisites on
   ansible.builtin.import_playbook: converge.yml

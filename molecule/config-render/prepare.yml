@@ -40,6 +40,18 @@
         - /data/rke2/server/manifests
         - /usr/local/bin
 
+    # converge.yml sets rke2_node_ip: 192.168.10.5 and no rke2_vip_interface,
+    # so the role must find this interface by the address.
+    - name: Put the node address on a second interface
+      ansible.builtin.shell: |
+        ip link show priv0 >/dev/null 2>&1 && exit 0
+        ip link add priv0 type dummy
+        ip addr add 192.168.10.5/24 dev priv0
+        ip link set priv0 up
+        echo added
+      register: _priv0
+      changed_when: "'added' in _priv0.stdout"
+
     - name: Create mock rke2 binary
       ansible.builtin.copy:
         dest: "{{ _mock_rke2_bin }}"

@@ -280,9 +280,8 @@
     group: root
     mode: "0644"
   when:
-    - rke2_cni is defined
     - rke2_cni != 'default'
-    - rke2_cni_configs is defined and rke2_cni_configs[rke2_cni] is defined
+    - _rke2_cni_values | length > 0
     - inventory_hostname == groups['server_nodes'][0]
 
 - name: Configure the private registries

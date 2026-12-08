@@ -73,3 +73,16 @@ _rke2_longhorn_packages:
   RedHat:
     - iscsi-initiator-utils
     - nfs-utils
+
+# The interface kube-vip and keepalived bind the VIP to: rke2_vip_interface,
+# else the one that holds rke2_node_ip (tasks/node_interface.yml), else the
+# one of the default IPv4 route.
+_rke2_vip_interface: >-
+  {{ rke2_vip_interface if rke2_vip_interface | default('') | length > 0
+     else _rke2_node_interface | default(ansible_facts['default_ipv4']['interface'] | default(''), true) }}
+
+# The values of the CNI HelmChartConfig. Canal gets the interface that holds
+# rke2_node_ip as flannel.iface unless rke2_cni_configs sets one.
+_rke2_cni_values: >-
+  {{ ({'flannel': {'iface': _rke2_node_interface}} if rke2_cni == 'canal' and _rke2_node_interface is defined else {})
+     | combine(rke2_cni_configs[rke2_cni] | default({}), recursive=true) }}

@@ -121,7 +121,10 @@ rke2_cni_configs: {}
 
 rke2_vip_enabled: false
 rke2_vip_address: ""         # e.g. "10.0.0.100"
-rke2_vip_interface: "eth0"   # network interface on control plane nodes
+# Interface on the server nodes that carries the VIP. Empty = the interface
+# that holds rke2_node_ip (the role fails when no interface holds it), or the
+# interface of the default IPv4 route when rke2_node_ip is empty too.
+rke2_vip_interface: ""
 rke2_vip_manager: "kubevip"  # options: kubevip, keepalived
 
 # Override the server address used in the agent config.
