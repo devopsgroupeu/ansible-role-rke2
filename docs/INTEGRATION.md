@@ -194,7 +194,7 @@ ansible-galaxy install devopsgroupeu.rke2
 
 After the role runs, the kubeconfig is available at:
 
-- **On the first server node:** `/root/.kube/config` and `/etc/rancher/rke2/rke2.yaml`
+- **On the bootstrap server:** `/root/.kube/config` and `/etc/rancher/rke2/rke2.yaml`
 - **On the controller** (when `rke2_kubeconfig_download: true`): at `rke2_kubeconfig_output_path`
 
 Update the server address if you are using a VIP:

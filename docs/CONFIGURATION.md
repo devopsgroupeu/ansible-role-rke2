@@ -48,7 +48,7 @@ rke2-images-*.linux-<arch>.tar.zst # optional, see rke2_airgapped_additional_ima
 
 | Variable | Default | Description |
 |---|---|---|
-| `rke2_cluster_token` | `""` | Pre-set cluster token. When empty the role reads the `node-token` that RKE2 creates on the first server. Set this to a value from Vault for a fully declarative, auditable cluster token; the first server is configured with it too, and the role fails when it differs from the token of an existing cluster (rotate with `rke2 token rotate` first). |
+| `rke2_cluster_token` | `""` | Pre-set cluster token. When empty the role reads the `node-token` that RKE2 creates on the bootstrap server. Set this to a value from Vault for a fully declarative, auditable cluster token; the bootstrap server is configured with it too, and the role fails when it differs from the token of an existing cluster (rotate with `rke2 token rotate` first). |
 | `rke2_agent_token` | `""` | Optional separate token for agent nodes. When set, agents use this instead of `rke2_cluster_token` (less cluster access). Define it for all hosts; a value scoped to `server_nodes` only is still honoured on agents. |
 | `rke2_allow_downgrade` | `false` | Allow installing a version older than what is currently installed. Default `false` protects against accidental rollbacks. |
 
@@ -105,8 +105,9 @@ rke2_cni_configs:
 | `rke2_vip_address` | `""` | The virtual IPv4 address (e.g. `10.0.0.100`). Added to `tls-san` automatically. The role fails when it is a node address (`ansible_host`, `rke2_node_ip` or `node-ip` of a server or agent) or inside `rke2_kubevip_load_balancer_ip_range`. |
 | `rke2_vip_interface` | `""` | Network interface for the VIP on control plane nodes. Empty = the interface that holds the node IP (`rke2_node_ip`, or `node-ip` of the node in `rke2_server_nodes`/`rke2_agent_nodes`) (the role fails when none does), else the interface of the default IPv4 route. With kube-vip all servers must end up with the same interface name, or the role fails. |
 | `rke2_vip_manager` | `"kubevip"` | VIP manager: `kubevip` or `keepalived`. |
-| `rke2_agent_server_address` | `""` | Override the server address in the agent `config.yaml` `server` field. Defaults to `rke2_vip_address` (when VIP enabled) or the first server's `ansible_host`. Useful on cloud SDN networks where gratuitous-ARP VIPs are not directly routable. |
-| `rke2_server_join_address` | `""` | Fixed registration address (host or IP, port 9345) for additional servers and agents, e.g. a load balancer or DNS name, so new servers can join while the first server is down. That needs `rke2_cluster_token`: an auto-generated token is read from the first server's node-token, so the first server must be reachable otherwise. While any server is down, the restart handler refuses to restart the joining server (see `rke2_handler_wait_for_ready`). Agents still prefer `rke2_agent_server_address` and the VIP. Empty uses the first server's `ansible_host`. |
+| `rke2_agent_server_address` | `""` | Override the server address in the agent `config.yaml` `server` field. Defaults to `rke2_vip_address` (when VIP enabled), `rke2_server_join_address`, or the bootstrap server's `rke2_node_ip` (first address), else its `ansible_host`. Useful on cloud SDN networks where gratuitous-ARP VIPs are not directly routable. |
+| `rke2_server_join_address` | `""` | Fixed registration address (host or IP, port 9345) for additional servers and agents, e.g. a load balancer or DNS name, so new servers can join while the bootstrap server is down. That needs `rke2_cluster_token`: an auto-generated token is read from the bootstrap server's node-token, so the bootstrap server must be reachable otherwise. While any server is down, the restart handler refuses to restart the joining server (see `rke2_handler_wait_for_ready`). Agents still prefer `rke2_agent_server_address` and the VIP. Empty uses the bootstrap server's `rke2_node_ip` (first address), else its `ansible_host`. |
+| `rke2_bootstrap_server` | `""` | The server in `server_nodes` that initialises the cluster and that the other servers join. Empty = the first server in `server_nodes` that holds etcd data, else (new cluster) the first server, so the inventory order does not matter. The role refuses to go on when the bootstrap server has no etcd data while another server holds data or could not be checked (unreachable). |
 
 ### kube-vip tuning (when `rke2_vip_manager=kubevip`)
 
@@ -212,7 +213,7 @@ rke2_keepalived_auth_pass: "s3cur3pw"
 | `rke2_write_kubeconfig_mode` | `"0600"` | File mode for the generated kubeconfig. |
 | `rke2_kubeconfig_download` | `false` | Download kubeconfig to the Ansible controller after install. |
 | `rke2_kubeconfig_output_path` | `"{{ playbook_dir }}/rke2.yaml"` | Local path on the controller where kubeconfig is saved (mode 0600). |
-| `rke2_kubeconfig_server` | `""` | API server host name or IP written into the downloaded kubeconfig. Empty uses `rke2_vip_address` when the VIP is enabled, otherwise the first server's `ansible_host` or inventory name. |
+| `rke2_kubeconfig_server` | `""` | API server host name or IP written into the downloaded kubeconfig. Empty uses `rke2_vip_address` when the VIP is enabled, otherwise the bootstrap server's `ansible_host` or inventory name. |
 
 ---
 
@@ -263,7 +264,7 @@ rke2_custom_intermediate_ca_key: "{{ lookup('file', 'intermediate-ca.key') | b64
 
 | Variable | Default | Description |
 |---|---|---|
-| `rke2_custom_root_ca_cert` | `""` | Base64-encoded PEM root CA certificate. The role generates RKE2 cluster certificates signed by this CA on the first server node when a signing key is available - either `rke2_custom_root_ca_key`, or an intermediate (`rke2_custom_intermediate_ca_cert` + `rke2_custom_intermediate_ca_key`). Store with Ansible Vault. |
+| `rke2_custom_root_ca_cert` | `""` | Base64-encoded PEM root CA certificate. The role generates RKE2 cluster certificates signed by this CA on the bootstrap server when a signing key is available - either `rke2_custom_root_ca_key`, or an intermediate (`rke2_custom_intermediate_ca_cert` + `rke2_custom_intermediate_ca_key`). Store with Ansible Vault. |
 | `rke2_custom_root_ca_key` | `""` | Base64-encoded PEM private key for the root CA. |
 | `rke2_custom_intermediate_ca_cert` | `""` | Base64-encoded PEM intermediate CA certificate (optional). |
 | `rke2_custom_intermediate_ca_key` | `""` | Base64-encoded PEM private key for the intermediate CA (optional). |
@@ -301,7 +302,7 @@ rke2_custom_intermediate_ca_key: "{{ lookup('file', 'intermediate-ca.key') | b64
 
 | Variable | Default | Description |
 |---|---|---|
-| `rke2_manifests` | `[]` | Raw manifests (`{name, content, state}`) written to `<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the first server, mode 0600, content never logged or shown in `--diff`. `content` is a YAML string, a mapping or a non-empty list of mappings. Names must be unique. `state: absent` removes the file (a dropped entry leaves it, and RKE2 re-applies it on restart). |
+| `rke2_manifests` | `[]` | Raw manifests (`{name, content, state}`) written to `<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the bootstrap server, mode 0600, content never logged or shown in `--diff`. `content` is a YAML string, a mapping or a non-empty list of mappings. Names must be unique. `state: absent` removes the file (a dropped entry leaves it, and RKE2 re-applies it on restart). |
 | `rke2_addons` | `[]` | List of Helm addons to deploy via RKE2's built-in HelmChart CRD. Files are mode 0600, content never logged or shown in `--diff`. |
 | `rke2_addons_delete_on_disable` | `false` | When `true`, disabling an addon (`enabled: false`) also runs `kubectl delete helmchart <name> -n kube-system`, uninstalling the running release. Default `false` only removes the manifest file. |
 | `rke2_helmchartconfigs` | `[]` | `HelmChartConfig` overrides for RKE2 bundled charts. Each entry needs `name` (bundled chart name) and `valuesContent` (YAML string of Helm values). |

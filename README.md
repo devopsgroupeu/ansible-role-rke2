@@ -225,9 +225,9 @@ keepalived deploys two health check scripts on each server node:
   on port 9345
 
 A failing check puts that node's VRRP instance into FAULT and releases the VIP;
-another healthy server takes it over. While the first server bootstraps, no
+another healthy server takes it over. While the bootstrap server starts, no
 node holds the VIP until its API server is ready (agents already wait for
-`VIP:9345`, and servers join through the first server's address).
+`VIP:9345`, and servers join through the bootstrap server's address).
 
 ---
 
@@ -237,10 +237,25 @@ The role uses two inventory groups:
 
 | Group | Purpose |
 |-------|---------|
-| `server_nodes` | RKE2 control plane nodes (etcd + API server). First host in group bootstraps the cluster. |
+| `server_nodes` | RKE2 control plane nodes (etcd + API server). One of them, the bootstrap server, initialises the cluster. |
 | `agent_nodes` | RKE2 worker nodes. Optional - omit for control-plane-only clusters. |
 
-The **first host** in `server_nodes` is the bootstrap node. All other server nodes and agents join through it.
+The **bootstrap server** initialises the cluster; all other servers and agents
+join through it, at its `rke2_node_ip` (first address), else its
+`ansible_host`, unless `rke2_server_join_address` is set. The role picks it on
+every run, so the order of `server_nodes` does not matter:
+
+1. `rke2_bootstrap_server`, when set;
+2. else the first server in `server_nodes` that already holds etcd data
+   (`<rke2_data_dir>/server/db/etcd`), so a rebuilt or reordered server joins
+   the running cluster;
+3. else, on a new cluster, the first server in `server_nodes`.
+
+The role refuses to go on when the bootstrap server has no etcd data while
+another server holds data (only with `rke2_bootstrap_server` set), or when no
+reachable server holds etcd data but a server could not be checked
+(unreachable): that server may run the cluster, and the bootstrap server
+would initialise a second, independent one.
 
 ---
 
@@ -304,7 +319,8 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_keepalived_failover_script_content` | `""` | Shell script body executed when this node becomes MASTER |
 | `rke2_keepalived_failover_env` | `{}` | Key/value pairs written to a protected env file (mode 0600) |
 | `rke2_agent_server_address` | `""` | Override server address in agent config (useful on cloud SDN networks) |
-| `rke2_server_join_address` | `""` | Fixed registration address for additional servers and agents (load balancer, DNS name). Joining while the first server is down needs `rke2_cluster_token` |
+| `rke2_server_join_address` | `""` | Fixed registration address for additional servers and agents (load balancer, DNS name). Joining while the bootstrap server is down needs `rke2_cluster_token`. Empty = the bootstrap server's `rke2_node_ip`, else its `ansible_host` |
+| `rke2_bootstrap_server` | `""` | Server that initialises the cluster and that the others join. Empty = the first server holding etcd data, else the first server (see [Inventory Structure](#inventory-structure)) |
 
 ### Networking
 
@@ -314,7 +330,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_cluster_cidr` | `""` | Pod network CIDR (RKE2 default: `10.42.0.0/16`) |
 | `rke2_service_cidr` | `""` | Service network CIDR (RKE2 default: `10.43.0.0/16`) |
 | `rke2_cluster_domain` | `""` | Cluster domain (default: `cluster.local`) |
-| `rke2_cni` | `default` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, `default`. With `canal` and a node IP set, flannel uses the first server's interface that holds the node IP unless `rke2_cni_configs.canal.flannel.iface` is set (the value is cluster-wide: the role fails when a node holds its node IP on another interface name). `default` also runs canal but gets no `flannel.iface`: set `rke2_cni: canal` for it |
+| `rke2_cni` | `default` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, `default`. With `canal` and a node IP set, flannel uses the bootstrap server's interface that holds the node IP unless `rke2_cni_configs.canal.flannel.iface` is set (the value is cluster-wide: the role fails when a node holds its node IP on another interface name). `default` also runs canal but gets no `flannel.iface`: set `rke2_cni: canal` for it |
 | `rke2_disable_kube_proxy` | `false` | Disable kube-proxy (for Cilium kube-proxy replacement) |
 
 ### Proxy
@@ -353,7 +369,7 @@ removed.
 |----------|---------|-------------|
 | `rke2_kubeconfig_download` | `false` | Fetch kubeconfig to Ansible controller after install |
 | `rke2_kubeconfig_output_path` | `{{ playbook_dir }}/rke2.yaml` | Local path on controller to write kubeconfig |
-| `rke2_kubeconfig_server` | `""` | API server address in the downloaded kubeconfig (default: VIP, else the first server's `ansible_host`) |
+| `rke2_kubeconfig_server` | `""` | API server address in the downloaded kubeconfig (default: VIP, else the bootstrap server's `ansible_host`) |
 
 ### Certificates
 
@@ -721,14 +737,14 @@ rke2_agent_token: "{{ vault_rke2_agent_token }}"
 
 The role writes `agent-token` into the server config and uses
 `rke2_agent_token` as the `token` in the agent config. A `rke2_agent_token`
-defined only for `server_nodes` is still read from the first server's host vars
+defined only for `server_nodes` is still read from the bootstrap server's host vars
 for the agents, so agents never fall back to the server token by accident.
 
 ---
 
 ## Kubeconfig
 
-After install, kubeconfig is available on the first server at `/etc/rancher/rke2/rke2.yaml` and copied to `~/.kube/config` for the Ansible user.
+After install, kubeconfig is available on the bootstrap server at `/etc/rancher/rke2/rke2.yaml` and copied to `~/.kube/config` for the Ansible user.
 
 To also download it to the machine running Ansible:
 
@@ -740,7 +756,7 @@ vars:
 
 The role writes the file with mode 0600 and replaces `127.0.0.1` with
 `rke2_kubeconfig_server`, or with `rke2_vip_address` when the VIP is enabled,
-otherwise with the first server's `ansible_host` (or inventory name).
+otherwise with the bootstrap server's `ansible_host` (or inventory name).
 
 ---
 
@@ -771,7 +787,7 @@ Air-gapped clusters that select ingress-nginx must stage the
 
 ## Helm Addons
 
-RKE2 has a built-in [HelmChart CRD](https://docs.rke2.io/helm) that applies manifests placed in `/var/lib/rancher/rke2/server/manifests/` automatically. This role uses that mechanism to deploy optional addons on the first server node.
+RKE2 has a built-in [HelmChart CRD](https://docs.rke2.io/helm) that applies manifests placed in `/var/lib/rancher/rke2/server/manifests/` automatically. This role uses that mechanism to deploy optional addons on the bootstrap server.
 
 ```yaml
 rke2_addons:
@@ -840,7 +856,7 @@ rke2_addons:
 ### Raw manifests
 
 `rke2_manifests` writes Kubernetes manifests as-is to
-`<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the first server,
+`<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the bootstrap server,
 for the Secrets and ConfigMaps addons need (repository credentials,
 `valuesSecrets`, CA bundles). Files are mode `0600` and their content is never
 logged or shown in `--diff`.

@@ -86,14 +86,14 @@ cat /var/lib/rancher/rke2/server/node-token
 # On the FAILING node - check the config
 cat /etc/rancher/rke2/config.yaml
 
-# Verify the first server is reachable on port 9345 (cluster join port)
+# Verify the bootstrap server is reachable on port 9345 (cluster join port)
 curl -k https://<first-server-ip>:9345/ping
 ```
 
 **Common causes:**
 
 - `server` URL in config points to wrong IP - verify `ansible_host` is set correctly in inventory
-- Token mismatch - the token in `config.yaml` on additional nodes must match `node-token` on first server
+- Token mismatch - the token in `config.yaml` on additional nodes must match `node-token` on bootstrap server
 - Firewall blocking port 9345 - ensure this port is open between server nodes
 
 ---
@@ -112,7 +112,7 @@ cat /etc/rancher/rke2/config.yaml
 
 - Port 9345 blocked between agent and server nodes
 - Wrong VIP address in `server` URL - if using VIP, ensure it is reachable from agents
-- Token mismatch - token must match the first server's `node-token`
+- Token mismatch - token must match the bootstrap server's `node-token`
 
 ---
 
