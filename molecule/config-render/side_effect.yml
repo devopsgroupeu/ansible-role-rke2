@@ -213,7 +213,7 @@
       - {name: valid CIDR range, vip: 10.0.0.100, range: 10.0.0.200/29}
   tasks:
     - name: Run every VIP case
-      ansible.builtin.include_tasks: vip_case.yml
+      ansible.builtin.include_tasks: tasks/vip_case.yml
       loop: "{{ _cases }}"
       loop_control:
         loop_var: _case
@@ -541,7 +541,7 @@
         mode: "0600"
 
     - name: Run every input case
-      ansible.builtin.include_tasks: addon_input_case.yml
+      ansible.builtin.include_tasks: tasks/addon_input_case.yml
       loop: "{{ _cases }}"
       loop_control:
         loop_var: _case

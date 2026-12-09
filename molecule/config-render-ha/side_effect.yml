@@ -337,7 +337,7 @@
       - {name: new cluster, bootstrap: rke2-server1}
   tasks:
     - name: Run every bootstrap case
-      ansible.builtin.include_tasks: bootstrap_case.yml
+      ansible.builtin.include_tasks: tasks/bootstrap_case.yml
       loop: "{{ _cases }}"
       loop_control:
         loop_var: _case
@@ -360,7 +360,7 @@
       - {name: named server not in server_nodes, named: rke2-agent1, expect: 'rke2-agent1 is not in server_nodes'}
   tasks:
     - name: Run every refusal case
-      ansible.builtin.include_tasks: bootstrap_case.yml
+      ansible.builtin.include_tasks: tasks/bootstrap_case.yml
       loop: "{{ _cases }}"
       loop_control:
         loop_var: _case

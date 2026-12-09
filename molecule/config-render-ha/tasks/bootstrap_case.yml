@@ -68,7 +68,7 @@
         src: /tmp/rke2-bootstrap-case-agent.yaml
       register: _case_agent_render
 
-    - name: Record that case {{ _case.name }} passed
+    - name: Record the pass of case {{ _case.name }}
       ansible.builtin.set_fact:
         _case_msg: ""
         _case_server: "{{ (_case_render.content | b64decode | from_yaml)['server'] | default('none') }}"
@@ -96,7 +96,7 @@
 
 # Agents join through the bootstrap server too, so the agent config has
 # the join URL on every host.
-- name: Assert case {{ _case.name }} behaved as expected
+- name: Assert the expected outcome of case {{ _case.name }}
   vars:
     _url: "https://{{ _case.address | default(_case.bootstrap) }}:9345"
   ansible.builtin.assert:

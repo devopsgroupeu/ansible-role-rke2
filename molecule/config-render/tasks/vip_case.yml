@@ -17,7 +17,7 @@
         rke2_node_ip: "{{ _case.node_ip | default('') }}"
         rke2_server_nodes: "{{ _case.server_nodes | default([]) }}"
 
-    - name: Record that case {{ _case.name }} passed
+    - name: Record the pass of case {{ _case.name }}
       ansible.builtin.set_fact:
         _case_failed: false
         _case_msg: ""
@@ -27,7 +27,7 @@
         _case_failed: true
         _case_msg: "{{ ansible_failed_result.msg | default('') }}"
 
-- name: Assert case {{ _case.name }} behaved as expected
+- name: Assert the expected outcome of case {{ _case.name }}
   ansible.builtin.assert:
     that:
       - _case_failed == (_case.expect is defined)
