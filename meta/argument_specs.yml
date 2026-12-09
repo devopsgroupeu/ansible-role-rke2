@@ -1065,8 +1065,9 @@ argument_specs:
         required: false
         default: false
         description: >
-          Set selinux: true in the RKE2 config. On RHEL-family nodes the role
-          installs container-selinux automatically.
+          Set selinux: true in the RKE2 config of RHEL-family nodes and
+          install container-selinux there; false sets SELinux to permissive
+          on them. Ignored on Ubuntu and Debian, which have no SELinux.
 
       # -----------------------------------------------------------------------
       # Runtime options

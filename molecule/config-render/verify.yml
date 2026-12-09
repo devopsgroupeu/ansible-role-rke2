@@ -775,3 +775,56 @@
       ansible.builtin.assert:
         that: nm_cloud_setup_enabled.stdout_lines == ['disabled', 'disabled']
         fail_msg: "nm-cloud-setup.service, .timer: {{ nm_cloud_setup_enabled.stdout_lines }}"
+
+# Both rke2_selinux settings (RKE2 docs, security/selinux): on renders
+# selinux: true for RKE2 and containerd on RHEL-family nodes only, as Ubuntu
+# and Debian have no SELinux; off (the converge) sets SELinux to permissive on
+# RHEL-family nodes.
+- name: Verify both rke2_selinux settings
+  hosts: server_nodes
+  gather_facts: true
+  vars_files:
+    - ../../defaults/main.yml
+    - ../../vars/main.yml
+  tasks:
+    - name: Render the server and agent configs with rke2_selinux on and off
+      ansible.builtin.template:
+        src: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/templates/{{ item.0 }}-config.yml.j2"
+        dest: "/tmp/rke2-selinux-{{ item.1 }}-{{ item.0 }}.yaml"
+        mode: "0600"
+      vars:
+        rke2_selinux: "{{ item.1 }}"
+        _rke2_cluster_token: "mock-token"
+        _rke2_agent_join_token: ""
+      loop: &selinux_cases "{{ ['server', 'agent'] | product([true, false]) | list }}"
+
+    - name: Read the configs rendered with rke2_selinux on and off
+      ansible.builtin.slurp:
+        src: "/tmp/rke2-selinux-{{ item.1 }}-{{ item.0 }}.yaml"
+      loop: *selinux_cases
+      register: selinux_renders
+
+    - name: Assert selinux is rendered only when on, on RHEL-family nodes
+      vars:
+        _cfg: "{{ item.content | b64decode | from_yaml }}"
+        _expected: "{{ item.item.1 and ansible_facts['os_family'] == 'RedHat' }}"
+      ansible.builtin.assert:
+        that: (_cfg.get('selinux', false) == true) == _expected
+        fail_msg: >-
+          {{ item.item.0 }} config with rke2_selinux {{ item.item.1 }} on
+          {{ ansible_facts['os_family'] }} renders selinux {{ _cfg.get('selinux') }}
+      loop: "{{ selinux_renders.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Read the SELinux config file
+      ansible.builtin.slurp:
+        src: /etc/selinux/config
+      register: selinux_config
+      when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: Assert rke2_selinux off set SELinux to permissive (RHEL family)
+      ansible.builtin.assert:
+        that: "'SELINUX=permissive' in (selinux_config.content | b64decode).splitlines()"
+        fail_msg: "/etc/selinux/config: {{ selinux_config.content | b64decode }}"
+      when: ansible_facts['os_family'] == 'RedHat'

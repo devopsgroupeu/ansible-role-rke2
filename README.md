@@ -437,7 +437,7 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `rke2_cis_profile` | `""` | Hardening profile for servers and agents: `cis` (kernel parameters + etcd user) or `etcd` (etcd user only) |
-| `rke2_selinux` | `false` | Enable SELinux mode for RKE2 and containerd |
+| `rke2_selinux` | `false` | Enable SELinux mode for RKE2 and containerd on RHEL-family nodes; ignored on Ubuntu and Debian |
 | `rke2_pod_security_admission_config` | `""` | Pod Security admission config (an `AdmissionConfiguration`, mapping or YAML string), e.g. namespace exemptions from the restricted standard of `rke2_cis_profile: cis`. Written to `/etc/rancher/rke2/pod-security-admission-config.yaml` (0600) on the servers and set as `pod-security-admission-config-file`; replaces RKE2's own config |
 
 > **Swap:** RKE2 runs the kubelet with `failSwapOn: false` (from K3s), so it
@@ -448,7 +448,11 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 > **SELinux on EL:** with `rke2_selinux: false` (the default) the role sets
 > SELinux to permissive on RHEL-family nodes. `rke2_selinux: true` keeps the
 > host in its current SELinux mode, installs `container-selinux` and renders
-> `selinux: true` for RKE2 and containerd.
+> `selinux: true` for RKE2 and containerd. The RPM install (the get.rke2.io
+> default on EL) brings the `rke2-selinux` policy, which also carries the
+> `iscsid_t` fix Longhorn needs; with `rke2_install_method: tar` or
+> `rke2_airgapped`, install `rke2-selinux` yourself (RKE2 docs, SELinux).
+> Ubuntu and Debian have no SELinux: there the role ignores `rke2_selinux`.
 
 > **Secrets encryption at rest:** RKE2 enables secrets encryption (aescbc) by
 > default; no role variable is needed to turn it on.

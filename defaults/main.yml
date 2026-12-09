@@ -575,7 +575,8 @@ rke2_pod_security_admission_config: ""
   #         namespaces: [kube-system, longhorn-system]
 
 # Pass selinux: true to the RKE2 config so that RKE2 and containerd run
-# in SELinux-enforcing mode. Requires container-selinux installed on the node.
+# in SELinux-enforcing mode, on RHEL-family nodes only (the role installs
+# container-selinux there). false sets SELinux to permissive on them.
 rke2_selinux: false
 
 # ----------------------------------------------------------------------------

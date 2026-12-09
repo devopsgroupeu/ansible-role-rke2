@@ -141,7 +141,8 @@ disable-cloud-controller: true
 cloud-provider-name: "{{ rke2_cloud_provider_name }}"
 {% endif %}
 
-{% if rke2_selinux | default(false) | bool %}
+{# Ubuntu and Debian have no SELinux, so only RHEL-family nodes get it. #}
+{% if rke2_selinux | default(false) | bool and ansible_facts['os_family'] == 'RedHat' %}
 selinux: true
 {% endif %}
 
