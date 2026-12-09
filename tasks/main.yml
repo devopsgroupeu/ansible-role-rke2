@@ -40,10 +40,15 @@
 - name: Check the cluster bootstrap state
   # Unconditional on purpose: run_once, like the version lookup. Runs before
   # the custom CA tasks, so a refused bootstrap server gets no fresh CA files in
-  # server/tls that would later be newer than the datastore.
+  # server/tls that would later be newer than the datastore. Tagged with every
+  # tag whose tasks use the bootstrap server, so a tag-limited run picks the
+  # same one as a full run.
   ansible.builtin.import_tasks: bootstrap_check.yml
   tags:
     - rke2_setup
+    - rke2_certs
+    - rke2_vip
+    - rke2_addons
 
 - name: Configure custom CA certificates
   ansible.builtin.import_tasks: custom_ca_certs.yml

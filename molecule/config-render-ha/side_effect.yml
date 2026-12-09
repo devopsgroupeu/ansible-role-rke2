@@ -324,7 +324,14 @@
     _cases:
       - {name: data on the second server only, data: [rke2-server2], bootstrap: rke2-server2}
       - {name: data on the second and third, data: [rke2-server2, rke2-server3], bootstrap: rke2-server2}
-      - {name: join at the node IP, data: [rke2-server2], node_ip: true, bootstrap: rke2-server2, address: 10.9.0.12}
+      - {name: join at the node IP, data: [rke2-server2], node_ip: '10.9.0.N,fd00::9', bootstrap: rke2-server2, address: 10.9.0.12}
+      - {name: join at an IPv6 node IP, data: [rke2-server2], node_ip: 'fd00::N,10.9.0.N', bootstrap: rke2-server2, address: '[fd00::12]'}
+      - name: join at the node-ip of rke2_server_nodes
+        data: [rke2-server2]
+        node_ip: '10.9.0.N'
+        server_nodes: [{host: rke2-server2, node-ip: '10.8.0.12,fd00::8'}]
+        bootstrap: rke2-server2
+        address: 10.8.0.12
       - {name: named server on a new cluster, named: rke2-server3, bootstrap: rke2-server3}
       - {name: named server with data, named: rke2-server3, data: [rke2-server2, rke2-server3], bootstrap: rke2-server3}
       - {name: new cluster, bootstrap: rke2-server1}
@@ -359,14 +366,70 @@
         loop_var: _case
         label: "{{ _case.name }}"
 
+# A full-role run with serial: 1 runs the check once per batch. A server
+# that joined in an earlier batch holds data by then, but the bootstrap
+# server must stay the one this run started with.
+- name: Keep the bootstrap server for the whole run
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Forget the bootstrap server chosen earlier in this run
+      ansible.builtin.set_fact:
+        _rke2_run_bootstrap_server: ""
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+
+    - name: Create etcd data on the second server
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db/etcd
+        state: directory
+        mode: "0700"
+      delegate_to: rke2-server2
+      run_once: true
+
+    - name: Run the bootstrap check for the first batch
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: bootstrap_check.yml
+
+    - name: Create etcd data on the first server, as if it joined
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db/etcd
+        state: directory
+        mode: "0700"
+      delegate_to: rke2-server1
+      run_once: true
+
+    - name: Run the bootstrap check for a later batch
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: bootstrap_check.yml
+
+    - name: Assert the bootstrap server did not move
+      ansible.builtin.assert:
+        that: _rke2_bootstrap_server == 'rke2-server2'
+        fail_msg: the bootstrap server moved to {{ _rke2_bootstrap_server }} in a later batch
+
+    - name: Remove the etcd data again
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db
+        state: absent
+      delegate_to: "{{ item }}"
+      loop: [rke2-server1, rke2-server2]
+      run_once: true
+
 - name: Remove the rendered test config
   hosts: server_nodes
   gather_facts: false
   tasks:
     - name: Remove the rendered test config
       ansible.builtin.file:
-        path: /tmp/rke2-bootstrap-case.yaml
+        path: "{{ item }}"
         state: absent
+      loop:
+        - /tmp/rke2-bootstrap-case.yaml
+        - /tmp/rke2-bootstrap-case-agent.yaml
 
 # Last on purpose: add_host changes the inventory for the rest of this run.
 # A server that is down must not end the play for the other hosts: the
@@ -398,6 +461,13 @@
       delegate_to: rke2-server2
       run_once: true
 
+    - name: Forget the bootstrap server chosen earlier in this run
+      ansible.builtin.set_fact:
+        _rke2_run_bootstrap_server: ""
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+
     - name: Include the bootstrap check
       ansible.builtin.include_role:
         name: ansible-role-rke2
@@ -427,6 +497,13 @@
   hosts: rke2-server1
   gather_facts: false
   tasks:
+    - name: Forget the bootstrap server chosen earlier in this run
+      ansible.builtin.set_fact:
+        _rke2_run_bootstrap_server: ""
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+
     - name: Run the bootstrap check with no etcd data anywhere
       block:
         - name: Include the bootstrap check
@@ -441,4 +518,29 @@
         - name: Assert the bootstrap guard fired
           ansible.builtin.assert:
             that: ansible_failed_result.msg is search('rke2-server-down could not be checked')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
+    - name: Forget the bootstrap server of the previous check
+      ansible.builtin.set_fact:
+        _rke2_run_bootstrap_server: ""
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+
+    - name: Run the bootstrap check with the server that is down named
+      block:
+        - name: Include the bootstrap check
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: bootstrap_check.yml
+          vars:
+            rke2_bootstrap_server: rke2-server-down
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: rke2-server-down was used as bootstrap server although it could not be checked
+      rescue:
+        - name: Assert the bootstrap guard named the unreachable bootstrap server
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('bootstrap server rke2-server-down could not be checked')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"

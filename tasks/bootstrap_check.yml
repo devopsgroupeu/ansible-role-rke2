@@ -31,30 +31,51 @@
   ignore_errors: true
   failed_when: false
 
-# run_once: the fact is set on every host of the play, so all agree.
-- name: Choose the bootstrap server
-  vars:
-    _with_data: "{{ _rke2_etcd_data.results | selectattr('stat', 'defined') | selectattr('stat.exists') | map(attribute='item') | list }}"
+# run_once: the facts are set on every host of the play, so all agree.
+- name: List the servers that hold etcd data
   ansible.builtin.set_fact:
-    _rke2_bootstrap_server: "{{ rke2_bootstrap_server or (_with_data + groups['server_nodes'])[0] }}"
+    _rke2_etcd_holders: "{{ _rke2_etcd_data.results | selectattr('stat', 'defined') | selectattr('stat.exists') | map(attribute='item') | list }}"
+    # Unreachable, or the stat failed.
+    _rke2_etcd_unknown: "{{ _rke2_etcd_data.results | rejectattr('stat', 'defined') | map(attribute='item') | list }}"
   run_once: true
   when: groups['server_nodes'] | default([]) | length > 0
 
+# Once per playbook run, kept on localhost: run_once runs again in every
+# serial batch and in every play, and a server that joined in an earlier
+# batch holds data by then, so a second choice could move the bootstrap
+# server mid-run and restart the servers that already joined.
+- name: Choose the bootstrap server for this run
+  ansible.builtin.set_fact:
+    _rke2_run_bootstrap_server: "{{ rke2_bootstrap_server or (_rke2_etcd_holders + groups['server_nodes'])[0] }}"
+  delegate_to: localhost
+  delegate_facts: true
+  run_once: true
+  when:
+    - groups['server_nodes'] | default([]) | length > 0
+    - hostvars['localhost']['_rke2_run_bootstrap_server'] | default('') | length == 0
+
+- name: Use the bootstrap server of this run
+  ansible.builtin.set_fact:
+    _rke2_bootstrap_server: "{{ hostvars['localhost']['_rke2_run_bootstrap_server'] }}"
+  run_once: true
+  when: groups['server_nodes'] | default([]) | length > 0
+
+# Per batch: a server can go down between batches.
 - name: Refuse to initialise a second cluster
-  vars:
-    _with_data: "{{ _rke2_etcd_data.results | selectattr('stat', 'defined') | selectattr('stat.exists') | map(attribute='item') | list }}"
-    # Unreachable, or the stat failed.
-    _unknown: "{{ _rke2_etcd_data.results | rejectattr('stat', 'defined') | map(attribute='item') | list }}"
   ansible.builtin.assert:
-    that: _rke2_bootstrap_server in _with_data or (_with_data + _unknown) | length == 0
+    that: _rke2_bootstrap_server in _rke2_etcd_holders or (_rke2_etcd_holders + _rke2_etcd_unknown) | length == 0
     fail_msg: >-
-      {% if _with_data | length > 0 %}
-      {{ _rke2_bootstrap_server }} has no etcd data, while {{ _with_data | join(', ') }}
+      {% if _rke2_bootstrap_server in _rke2_etcd_unknown %}
+      The bootstrap server {{ _rke2_bootstrap_server }} could not be checked for
+      etcd data. Make it reachable, or set rke2_bootstrap_server to a reachable
+      server that holds etcd data.
+      {% elif _rke2_etcd_holders | length > 0 %}
+      {{ _rke2_bootstrap_server }} has no etcd data, while {{ _rke2_etcd_holders | join(', ') }}
       already run a cluster. As bootstrap server it would initialise a second,
       independent cluster. Set rke2_bootstrap_server to one of them, or leave it
       empty to pick one automatically.
       {% else %}
-      No reachable server holds etcd data, but {{ _unknown | join(', ') }} could
+      No reachable server holds etcd data, but {{ _rke2_etcd_unknown | join(', ') }} could
       not be checked. If it runs the cluster, {{ _rke2_bootstrap_server }} would
       initialise a second, independent cluster. Make it reachable, or remove it
       from server_nodes to start a new cluster.

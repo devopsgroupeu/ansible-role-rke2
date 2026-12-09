@@ -206,7 +206,7 @@
   ansible.builtin.wait_for:
     host: >-
       {{ rke2_server_join_address if rke2_server_join_address | default('') | length > 0
-         else _rke2_bootstrap_address }}
+         else _rke2_bootstrap_ip }}
     port: 9345
     timeout: 300
   when:
