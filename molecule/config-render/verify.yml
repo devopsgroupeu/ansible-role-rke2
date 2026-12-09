@@ -725,3 +725,53 @@
       loop: "{{ no_kube_proxy_renders.results }}"
       loop_control:
         label: "{{ item.item }}"
+
+# prepare.yml runs a mock NetworkManager and enables nm-cloud-setup, as on EL9.
+# Expected content from the RKE2 docs, known issues, NetworkManager.
+- name: Verify the NetworkManager prerequisites
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Stat the NetworkManager drop-in
+      ansible.builtin.stat:
+        path: /etc/NetworkManager/conf.d/rke2-canal.conf
+      register: nm_dropin_stat
+
+    - name: Read the NetworkManager drop-in
+      ansible.builtin.slurp:
+        src: /etc/NetworkManager/conf.d/rke2-canal.conf
+      register: nm_dropin_raw
+
+    - name: Assert NetworkManager leaves the CNI interfaces alone
+      ansible.builtin.assert:
+        that:
+          - nm_dropin_stat.stat.mode == '0644'
+          - (nm_dropin_raw.content | b64decode).splitlines() == _expected
+        fail_msg: "rke2-canal.conf: {{ nm_dropin_raw.content | b64decode }}"
+      vars:
+        _expected:
+          - "[keyfile]"
+          - >-
+            unmanaged-devices=interface-name:flannel*;interface-name:cali*;interface-name:tunl*;interface-name:vxlan.calico;interface-name:vxlan-v6.calico;interface-name:wireguard.cali;interface-name:wg-v6.cali
+
+    - name: Read the NetworkManager reload log
+      ansible.builtin.slurp:
+        src: /run/nm-reload.log
+      register: nm_reload_log
+
+    - name: Assert NetworkManager reloaded once, before rke2-server started
+      ansible.builtin.assert:
+        that: (nm_reload_log.content | b64decode).splitlines() == ['inactive']
+        fail_msg: "rke2-server state at each reload: {{ nm_reload_log.content | b64decode }}"
+
+    - name: Read the nm-cloud-setup unit states
+      ansible.builtin.command:
+        argv: [systemctl, is-enabled, nm-cloud-setup.service, nm-cloud-setup.timer]
+      register: nm_cloud_setup_enabled
+      changed_when: false
+      failed_when: false
+
+    - name: Assert nm-cloud-setup and its timer are disabled
+      ansible.builtin.assert:
+        that: nm_cloud_setup_enabled.stdout_lines == ['disabled', 'disabled']
+        fail_msg: "nm-cloud-setup.service, .timer: {{ nm_cloud_setup_enabled.stdout_lines }}"

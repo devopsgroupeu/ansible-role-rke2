@@ -343,6 +343,17 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_cni` | `default` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, `default`. With `canal` and a node IP set, flannel uses the bootstrap server's interface that holds the node IP unless `rke2_cni_configs.canal.flannel.iface` is set (the value is cluster-wide: the role fails when a node holds its node IP on another interface name). `default` also runs canal but gets no `flannel.iface`: set `rke2_cni: canal` for it |
 | `rke2_disable_kube_proxy` | `false` | Disable kube-proxy (for Cilium kube-proxy replacement) |
 
+> **NetworkManager:** when NetworkManager runs on a node (the EL9 default),
+> the role writes `/etc/NetworkManager/conf.d/rke2-canal.conf`, so
+> NetworkManager leaves the CNI interfaces (`flannel*`, `cali*`, `tunl*`,
+> `vxlan.calico`, ...) alone, and reloads NetworkManager before RKE2 starts,
+> as the [RKE2 known issues](https://docs.rke2.io/known_issues) ask. It also
+> stops and disables `nm-cloud-setup.service` and `nm-cloud-setup.timer` when
+> they are installed. The rke2 RPM does not ship the file. Nodes without
+> NetworkManager are left alone; there is no variable to turn this off. When
+> the file first lands on a node where RKE2 already runs, reboot the node to
+> apply it.
+
 ### Proxy
 
 | Variable | Default | Description |

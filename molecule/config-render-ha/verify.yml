@@ -24,6 +24,17 @@
         that: rke2_service_status.stdout == 'active'
         fail_msg: "rke2-server service is not active (status: {{ rke2_service_status.stdout }})"
 
+    # No NetworkManager on these images: the role leaves its config alone.
+    - name: Stat the NetworkManager drop-in
+      ansible.builtin.stat:
+        path: /etc/NetworkManager/conf.d/rke2-canal.conf
+      register: nm_dropin_stat
+
+    - name: Assert no NetworkManager drop-in without NetworkManager
+      ansible.builtin.assert:
+        that: not nm_dropin_stat.stat.exists
+        fail_msg: "rke2-canal.conf was written on a node without NetworkManager"
+
     - name: Check RKE2 server config exists
       ansible.builtin.stat:
         path: /etc/rancher/rke2/config.yaml
