@@ -241,9 +241,11 @@ The role uses two inventory groups:
 | `agent_nodes` | RKE2 worker nodes. Optional - omit for control-plane-only clusters. |
 
 The **bootstrap server** initialises the cluster; all other servers and agents
-join through it, at its `rke2_node_ip` (first address), else its
-`ansible_host`, unless `rke2_server_join_address` is set. The role picks it on
-every run, so the order of `server_nodes` does not matter:
+join through it, at its node IP (`node-ip` of its `rke2_server_nodes` entry,
+else `rke2_node_ip`; first address, IPv6 in brackets), else its
+`ansible_host`, unless `rke2_server_join_address` is set. The role picks it
+once per playbook run (the same one for every `serial` batch and play), so the
+order of `server_nodes` does not matter:
 
 1. `rke2_bootstrap_server`, when set;
 2. else the first server in `server_nodes` that already holds etcd data
@@ -256,6 +258,14 @@ another server holds data (only with `rke2_bootstrap_server` set), or when no
 reachable server holds etcd data but a server could not be checked
 (unreachable): that server may run the cluster, and the bootstrap server
 would initialise a second, independent one.
+
+After a server is rebuilt, the bootstrap server moves to a server that holds
+data, and on the next run it moves back to the first server (which holds data
+again). Each move changes the `server:` key, so the servers (and agents
+without a VIP or join address) restart one at a time once. Set
+`rke2_bootstrap_server` to pin it. A rebuilt server that keeps its node name
+needs its old node removed first: see
+[Rejoin a rebuilt server](docs/TROUBLESHOOTING.md#rejoin-a-rebuilt-server).
 
 ---
 
@@ -319,7 +329,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_keepalived_failover_script_content` | `""` | Shell script body executed when this node becomes MASTER |
 | `rke2_keepalived_failover_env` | `{}` | Key/value pairs written to a protected env file (mode 0600) |
 | `rke2_agent_server_address` | `""` | Override server address in agent config (useful on cloud SDN networks) |
-| `rke2_server_join_address` | `""` | Fixed registration address for additional servers and agents (load balancer, DNS name). Joining while the bootstrap server is down needs `rke2_cluster_token`. Empty = the bootstrap server's `rke2_node_ip`, else its `ansible_host` |
+| `rke2_server_join_address` | `""` | Fixed registration address for additional servers and agents (load balancer, DNS name). Joining while the bootstrap server is down needs `rke2_cluster_token`. Empty = the bootstrap server's node IP, else its `ansible_host` |
 | `rke2_bootstrap_server` | `""` | Server that initialises the cluster and that the others join. Empty = the first server holding etcd data, else the first server (see [Inventory Structure](#inventory-structure)) |
 
 ### Networking
@@ -619,6 +629,14 @@ The handlers only serialise the restarts: a server that comes back with its
 supervisor up but stays NotReady, or an agent that fails its restart, fails
 only that host, and the remaining nodes still restart. To stop at the first
 failure, run the role with `serial: 1` as in the upgrade example below.
+
+**Upgrading the role to the bootstrap server choice:** without
+`rke2_server_join_address`, servers and agents (without a VIP or
+`rke2_agent_server_address`) now join at the bootstrap server's node IP
+instead of the first server's `ansible_host`. Where a node IP is set, the
+first run after the upgrade changes `config.yaml` on every node except the
+bootstrap server, so each of them restarts once (servers one at a time). Set
+`rke2_server_join_address` to the old address to avoid that.
 
 RKE2 upstream: "Upgrade the server nodes first, one at a time. Once all servers
 have been upgraded, you may then upgrade agent nodes." A real upgrade therefore
