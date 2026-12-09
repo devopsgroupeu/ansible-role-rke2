@@ -25,10 +25,10 @@ rke2_channel_url: "https://update.rke2.io/v1-release/channels"
 rke2_install_method: ""
 
 # Pre-set cluster token. When empty the role reads the auto-generated token
-# from /var/lib/rancher/rke2/server/node-token on the first server and
+# from /var/lib/rancher/rke2/server/node-token on the bootstrap server and
 # distributes it to all other nodes. Set this to pin a known token (e.g. from
 # Vault) so the cluster token is fully declarative and version-controlled.
-# The first server is configured with it too; on an existing cluster the role
+# The bootstrap server is configured with it too; on an existing cluster the role
 # fails when it differs from the cluster's token (rotate with `rke2 token rotate`).
 rke2_cluster_token: ""
 
@@ -36,7 +36,7 @@ rke2_cluster_token: ""
 # instead of rke2_cluster_token, giving them less cluster access than server nodes.
 # Leave empty to use rke2_cluster_token for all nodes. Define it for all hosts
 # (e.g. group_vars/all); a value scoped to server_nodes only is still read from
-# the first server's host vars for the agents.
+# the bootstrap server's host vars for the agents.
 rke2_agent_token: ""
 
 # Downgrade protection - refuses to install a version older than what is
@@ -129,8 +129,16 @@ rke2_vip_address: ""         # e.g. "10.0.0.100"
 rke2_vip_interface: ""
 rke2_vip_manager: "kubevip"  # options: kubevip, keepalived
 
+# The bootstrap server: the server in server_nodes that initialises the
+# cluster and that the other servers join. Empty = the first server in
+# server_nodes that holds etcd data, else (new cluster) the first server. The
+# role refuses to start a bootstrap server without etcd data while another
+# server holds data or cannot be checked.
+rke2_bootstrap_server: ""
+
 # Override the server address used in the agent config.
-# Defaults to rke2_vip_address (when VIP enabled) or the first server's ansible_host.
+# Defaults to rke2_vip_address (when VIP enabled), rke2_server_join_address or
+# the bootstrap server's address (rke2_node_ip, else ansible_host).
 # Useful on cloud SDN environments (e.g. Hetzner private networks) where gratuitous
 # ARP-based VIPs are not routable - set this to a load balancer address or a
 # directly reachable server IP instead.
@@ -138,11 +146,12 @@ rke2_agent_server_address: ""
 
 # Fixed registration address (host or IP, port 9345) that additional servers and
 # agents join through, e.g. a load balancer, DNS name or VIP. Lets new servers
-# join while the first server is down, provided rke2_cluster_token is set (an
-# auto-generated token is read from the first server's node-token); the
+# join while the bootstrap server is down, provided rke2_cluster_token is set
+# (an auto-generated token is read from the bootstrap server's node-token); the
 # restart handler then refuses to restart them until every server answers
 # /ping again. Agents still prefer rke2_agent_server_address and the VIP.
-# Empty = the first server's ansible_host.
+# Empty = the bootstrap server's rke2_node_ip (first address), else its
+# ansible_host.
 rke2_server_join_address: ""
 
 # kube-vip version (only used when rke2_vip_manager=kubevip).
@@ -272,7 +281,7 @@ rke2_kubeconfig_download: false
 rke2_kubeconfig_output_path: "{{ playbook_dir }}/rke2.yaml"  # local path on controller
 # API server address written into the downloaded kubeconfig (host name or IP,
 # without scheme or port). Empty = rke2_vip_address when the VIP is enabled,
-# otherwise the first server's ansible_host (or inventory name).
+# otherwise the bootstrap server's ansible_host (or inventory name).
 rke2_kubeconfig_server: ""
 
 # ----------------------------------------------------------------------------
@@ -363,7 +372,7 @@ rke2_longhorn_prerequisites: false
 rke2_ingress_controller: "traefik"
 
 # Helm values (YAML string) for the bundled Traefik chart (rke2-traefik).
-# Applied as a HelmChartConfig on the first server node when the controller
+# Applied as a HelmChartConfig on the bootstrap server when the controller
 # includes traefik. RKE2 v1.36.2+ ships Traefik chart v40, which renamed
 # service.type to service.spec.type and the kubernetesIngressNginx provider to
 # kubernetesIngressNGINX; update older values accordingly.
@@ -387,7 +396,7 @@ rke2_ingress_nginx_config: |
 # Raw manifests (optional)
 # ----------------------------------------------------------------------------
 # Kubernetes manifests written as-is to
-# {{ rke2_data_dir }}/server/manifests/manifest-<name>.yml on the first server,
+# {{ rke2_data_dir }}/server/manifests/manifest-<name>.yml on the bootstrap server,
 # which RKE2 applies on start and on change. Meant for Secrets and ConfigMaps
 # that addons need (repository credentials, valuesSecrets, CA bundles).
 # Files are mode 0600 and their content is never logged or shown in --diff.
@@ -411,7 +420,7 @@ rke2_manifests: []
 # ----------------------------------------------------------------------------
 # Deploy addons via RKE2's built-in HelmChart CRD.
 # RKE2 automatically applies manifests placed in /var/lib/rancher/rke2/server/manifests/.
-# Only runs on the first server node.
+# Only runs on the bootstrap server.
 #
 # Each addon requires: name, enabled, repo, chart (optional, defaults to name),
 #                      version, namespace, values (optional dict)

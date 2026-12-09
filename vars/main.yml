@@ -74,6 +74,18 @@ _rke2_longhorn_packages:
     - iscsi-initiator-utils
     - nfs-utils
 
+# The bootstrap server: the server that initialises the cluster and that
+# the others join. tasks/bootstrap_check.yml sets it as a fact (a fact wins
+# over this value); entry points that skip the check (tasks_from token.yml,
+# addons.yml) use rke2_bootstrap_server, else the first server.
+_rke2_bootstrap_server: "{{ rke2_bootstrap_server | default('') or groups['server_nodes'][0] }}"
+
+# Where nodes reach the bootstrap server without rke2_server_join_address:
+# its rke2_node_ip (first address), else its ansible_host or inventory name.
+_rke2_bootstrap_address: >-
+  {{ (hostvars[_rke2_bootstrap_server]['rke2_node_ip'] | default('')).split(',')[0] | trim
+     or hostvars[_rke2_bootstrap_server]['ansible_host'] | default(_rke2_bootstrap_server) }}
+
 # The node IP of this host, as server-config.yml.j2 and agent-config.yml.j2
 # render it: node-ip of its rke2_server_nodes / rke2_agent_nodes entry, else
 # rke2_node_ip.

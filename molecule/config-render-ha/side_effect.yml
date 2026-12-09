@@ -62,41 +62,6 @@
             content: "K10mockcahash::server:preset-token-ha"
             mode: "0600"
 
-# run_once failures fail every host of the play, so the check runs from the
-# first server only; it inspects all servers through delegation.
-- name: Refuse to initialise a second cluster on an empty first server
-  hosts: rke2-server1
-  gather_facts: false
-  tasks:
-    - name: Run the bootstrap check with etcd data on the second server only
-      block:
-        - name: Create etcd data on the second server
-          ansible.builtin.file:
-            path: /var/lib/rancher/rke2/server/db/etcd
-            state: directory
-            mode: "0700"
-          delegate_to: rke2-server2
-
-        - name: Include the bootstrap check
-          ansible.builtin.include_role:
-            name: ansible-role-rke2
-            tasks_from: bootstrap_check.yml
-
-        - name: Fail when the guard did not fire
-          ansible.builtin.fail:
-            msg: an empty first server with an initialised peer was not rejected
-      rescue:
-        - name: Assert the bootstrap guard fired
-          ansible.builtin.assert:
-            that: ansible_failed_result.msg is search('second, independent cluster')
-            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
-      always:
-        - name: Remove the etcd data again
-          ansible.builtin.file:
-            path: /var/lib/rancher/rke2/server/db
-            state: absent
-          delegate_to: rke2-server2
-
 - name: Refuse to move an installed agent to an empty data dir
   hosts: agent_nodes
   gather_facts: false
@@ -344,6 +309,65 @@
         that: _started_after.stdout == _started_before.stdout
         fail_msg: rke2-server restarted on {{ inventory_hostname }} while rke2-server1 was down
 
+# The bootstrap server does not depend on the inventory order: the first
+# server that holds etcd data, else the first server, unless
+# rke2_bootstrap_server names one. Facts of the last case stay set, so the
+# last case is a new cluster again.
+- name: Choose the bootstrap server
+  hosts: server_nodes
+  gather_facts: false
+  # Task vars: they must win over the role defaults loaded from vars_files.
+  vars_files:
+    - ../../defaults/main.yml
+    - ../../vars/main.yml
+  vars:
+    _cases:
+      - {name: data on the second server only, data: [rke2-server2], bootstrap: rke2-server2}
+      - {name: data on the second and third, data: [rke2-server2, rke2-server3], bootstrap: rke2-server2}
+      - {name: join at the node IP, data: [rke2-server2], node_ip: true, bootstrap: rke2-server2, address: 10.9.0.12}
+      - {name: named server on a new cluster, named: rke2-server3, bootstrap: rke2-server3}
+      - {name: named server with data, named: rke2-server3, data: [rke2-server2, rke2-server3], bootstrap: rke2-server3}
+      - {name: new cluster, bootstrap: rke2-server1}
+  tasks:
+    - name: Run every bootstrap case
+      ansible.builtin.include_tasks: bootstrap_case.yml
+      loop: "{{ _cases }}"
+      loop_control:
+        loop_var: _case
+        label: "{{ _case.name }}"
+
+# A run_once failure fails every host of the play, and hosts that did not run
+# it stay failed for the later plays, so refusals run on one host.
+- name: Refuse a bootstrap server that would start a second cluster
+  hosts: rke2-server1
+  gather_facts: false
+  vars_files:
+    - ../../defaults/main.yml
+    - ../../vars/main.yml
+  vars:
+    _cases:
+      - name: named server without data while another has data
+        named: rke2-server1
+        data: [rke2-server2]
+        expect: 'rke2-server1 has no etcd data, while rke2-server2 already run'
+      - {name: named server not in server_nodes, named: rke2-agent1, expect: 'rke2-agent1 is not in server_nodes'}
+  tasks:
+    - name: Run every refusal case
+      ansible.builtin.include_tasks: bootstrap_case.yml
+      loop: "{{ _cases }}"
+      loop_control:
+        loop_var: _case
+        label: "{{ _case.name }}"
+
+- name: Remove the rendered test config
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Remove the rendered test config
+      ansible.builtin.file:
+        path: /tmp/rke2-bootstrap-case.yaml
+        state: absent
+
 # Last on purpose: add_host changes the inventory for the rest of this run.
 # A server that is down must not end the play for the other hosts: the
 # bootstrap check probes every server with run_once, where any unreachable
@@ -366,13 +390,55 @@
   hosts: server_nodes:agent_nodes:!rke2-server-down
   gather_facts: false
   tasks:
+    - name: Create etcd data on the second server
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db/etcd
+        state: directory
+        mode: "0700"
+      delegate_to: rke2-server2
+      run_once: true
+
     - name: Include the bootstrap check
       ansible.builtin.include_role:
         name: ansible-role-rke2
         tasks_from: bootstrap_check.yml
 
-    - name: Assert the play continued on every host
+    - name: Assert the play continued on every host with the second server as bootstrap server
       ansible.builtin.assert:
-        that: ansible_play_hosts | length == 4
-        fail_msg: "the bootstrap check removed hosts from the play: {{ ansible_play_hosts }}"
+        that:
+          - ansible_play_hosts | length == 4
+          - _rke2_bootstrap_server == 'rke2-server2'
+        fail_msg: >-
+          the bootstrap check removed hosts from the play ({{ ansible_play_hosts }})
+          or chose {{ _rke2_bootstrap_server | default('nothing') }}
       run_once: true
+
+    - name: Remove the etcd data again
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db
+        state: absent
+      delegate_to: rke2-server2
+      run_once: true
+
+# No reachable server holds etcd data, but one could not be checked: it may
+# run the cluster, so the check must not let the first server initialise a
+# new one. run_once failures fail every host, so the play has one host.
+- name: Refuse a new cluster while a server could not be checked
+  hosts: rke2-server1
+  gather_facts: false
+  tasks:
+    - name: Run the bootstrap check with no etcd data anywhere
+      block:
+        - name: Include the bootstrap check
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: bootstrap_check.yml
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: a new cluster was allowed while rke2-server-down could not be checked
+      rescue:
+        - name: Assert the bootstrap guard fired
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('rke2-server-down could not be checked')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"

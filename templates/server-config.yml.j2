@@ -1,8 +1,8 @@
-{% if inventory_hostname != groups['server_nodes'][0] %}
+{% if inventory_hostname != _rke2_bootstrap_server %}
 token: {{ _rke2_cluster_token | to_json }}
-server: {{ ('https://' ~ (rke2_server_join_address if rke2_server_join_address | default('') | length > 0 else hostvars[groups['server_nodes'][0]]['ansible_host'] | default(groups['server_nodes'][0])) ~ ':9345') | to_json }}
+server: {{ ('https://' ~ (rke2_server_join_address if rke2_server_join_address | default('') | length > 0 else _rke2_bootstrap_address) ~ ':9345') | to_json }}
 {% elif rke2_cluster_token | default('') | length > 0 %}
-{# Without token: the first server creates a random one and joiners fail. #}
+{# Without token: the bootstrap server creates a random one and joiners fail. #}
 token: {{ rke2_cluster_token | to_json }}
 {% endif %}
 

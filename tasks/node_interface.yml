@@ -30,14 +30,14 @@
 
 # flannel.iface is one value for the whole cluster, taken from the first
 # server (cni-config.yml.j2): every node must have the same interface name.
-- name: Assert the node IP is on the canal interface of the first server
+- name: Assert the node IP is on the canal interface of the bootstrap server
   vars:
-    _first: "{{ hostvars[groups['server_nodes'][0]]['_rke2_node_interface'] | default(_rke2_node_interface) }}"
+    _first: "{{ hostvars[_rke2_bootstrap_server]['_rke2_node_interface'] | default(_rke2_node_interface) }}"
   ansible.builtin.assert:
     that: _rke2_node_interface == _first
     fail_msg: >-
       Canal sets flannel.iface to {{ _first }} (the interface of
-      {{ groups['server_nodes'][0] }}) on every node, but the node IP of
+      {{ _rke2_bootstrap_server }}) on every node, but the node IP of
       {{ inventory_hostname }} is on {{ _rke2_node_interface }}. Set
       rke2_cni_configs.canal.flannel.iface to an interface name every node has.
     quiet: true

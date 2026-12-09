@@ -57,7 +57,7 @@ argument_specs:
           Optional separate token for agent nodes. When set, agents authenticate
           with this token instead of rke2_cluster_token, giving them less cluster
           access than server nodes. A value scoped to server_nodes only is read
-          from the first server's host vars for the agents.
+          from the bootstrap server's host vars for the agents.
 
       rke2_cluster_token:
         type: str
@@ -65,8 +65,8 @@ argument_specs:
         default: ""
         description: >
           Pre-set cluster token. When empty the role reads the auto-generated
-          token from /var/lib/rancher/rke2/server/node-token on the first server
-          and distributes it to all other nodes. When set, the first server is
+          token from /var/lib/rancher/rke2/server/node-token on the bootstrap server
+          and distributes it to all other nodes. When set, the bootstrap server is
           configured with it as well, and the role fails if it differs from the
           token of an existing cluster.
 
@@ -208,7 +208,7 @@ argument_specs:
           CNI-specific configuration dict keyed by CNI name. Only used when
           rke2_cni is not 'default'. Example key: calico with nested Helm values.
           With rke2_cni canal and a node IP set, flannel.iface defaults to the
-          first server's interface that holds the node IP, and the role fails
+          bootstrap server's interface that holds the node IP, and the role fails
           when another node holds its node IP on another interface name.
           rke2_cni default (canal) gets no flannel.iface; set canal for it.
 
@@ -328,8 +328,9 @@ argument_specs:
         default: ""
         description: >
           Override the server address written into the agent config.yaml 'server' field.
-          When empty, defaults to rke2_vip_address (if VIP enabled) or the first
-          server node's ansible_host. Set this on cloud SDN environments (e.g. Hetzner
+          When empty, defaults to rke2_vip_address (if VIP enabled),
+          rke2_server_join_address, or the bootstrap server's rke2_node_ip
+          (first address), else its ansible_host. Set this on cloud SDN environments (e.g. Hetzner
           private networks) where gratuitous-ARP VIPs are not directly routable.
 
       rke2_server_join_address:
@@ -339,11 +340,22 @@ argument_specs:
         description: >
           Fixed registration address (host or IP, port 9345) for additional
           servers and agents, e.g. a load balancer or DNS name. New servers
-          can join through it while the first server is down only when
+          can join through it while the bootstrap server is down only when
           rke2_cluster_token is set, because an auto-generated token is read
-          from the first server's node-token. Agents still prefer
-          rke2_agent_server_address and the VIP. Empty uses the first
-          server's ansible_host.
+          from the bootstrap server's node-token. Agents still prefer
+          rke2_agent_server_address and the VIP. Empty uses the bootstrap
+          server's rke2_node_ip (first address), else its ansible_host.
+
+      rke2_bootstrap_server:
+        type: str
+        required: false
+        default: ""
+        description: >
+          The server in server_nodes that initialises the cluster and that the
+          other servers join. Empty = the first server in server_nodes that
+          holds etcd data, else (new cluster) the first server. The role
+          refuses to go on when the bootstrap server has no etcd data while
+          another server holds data or could not be checked (unreachable).
 
       rke2_keepalived_router_id:
         type: int
@@ -578,7 +590,7 @@ argument_specs:
         default: false
         description: >
           Fetch the kubeconfig to the Ansible controller after install
-          (first server node only).
+          (bootstrap server only).
 
       rke2_kubeconfig_output_path:
         type: str
@@ -595,7 +607,7 @@ argument_specs:
         description: >
           API server host name or IP (no scheme or port) written into the
           downloaded kubeconfig. Empty uses rke2_vip_address when the VIP is
-          enabled, otherwise the first server's ansible_host or inventory name.
+          enabled, otherwise the bootstrap server's ansible_host or inventory name.
 
       # -----------------------------------------------------------------------
       # Server nodes
@@ -634,7 +646,7 @@ argument_specs:
           Base64-encoded PEM custom root CA certificate (pipe raw PEM through
           `| b64encode`). When set together with rke2_custom_root_ca_key, the
           role generates RKE2 cluster certificates signed by this CA on the
-          first server node.
+          bootstrap server.
 
       rke2_custom_root_ca_key:
         type: str
@@ -788,7 +800,7 @@ argument_specs:
         default: ""
         description: >
           YAML string of Helm values for the bundled rke2-traefik chart, applied
-          as a HelmChartConfig on the first server node when the controller
+          as a HelmChartConfig on the bootstrap server when the controller
           includes traefik.
 
       rke2_ingress_nginx_config:
@@ -810,7 +822,7 @@ argument_specs:
         default: []
         description: >
           Raw Kubernetes manifests written to
-          <rke2_data_dir>/server/manifests/manifest-<name>.yml on the first
+          <rke2_data_dir>/server/manifests/manifest-<name>.yml on the bootstrap
           server (mode 0600, content never logged or shown in --diff). Each
           entry needs a unique name (lowercase letters, digits, '.' and '-')
           and content (a YAML string, several documents allowed, a mapping,
@@ -850,7 +862,7 @@ argument_specs:
         description: >
           HelmChartConfig overrides for RKE2 bundled charts. Each entry needs
           name (bundled chart name) and valuesContent (YAML string of Helm
-          values). Applied on the first server node in kube-system.
+          values). Applied on the bootstrap server in kube-system.
 
       # -----------------------------------------------------------------------
       # Private registry

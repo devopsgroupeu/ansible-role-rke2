@@ -23,15 +23,15 @@
     _rke2_kubevip_interface: "{{ _rke2_vip_interface }}"
   when: rke2_vip_manager == 'kubevip'
 
-- name: Assert every server has the kube-vip interface of the first server
+- name: Assert every server has the kube-vip interface of the bootstrap server
   vars:
-    _first: "{{ hostvars[groups['server_nodes'][0]]['_rke2_kubevip_interface'] | default(_rke2_kubevip_interface) }}"
+    _first: "{{ hostvars[_rke2_bootstrap_server]['_rke2_kubevip_interface'] | default(_rke2_kubevip_interface) }}"
   ansible.builtin.assert:
     that: _rke2_kubevip_interface == _first
     fail_msg: >-
       kube-vip runs as one DaemonSet on all servers, but the VIP interface of
       {{ inventory_hostname }} is {{ _rke2_kubevip_interface }} and that of
-      {{ groups['server_nodes'][0] }} is {{ _first }}. Set rke2_vip_interface
+      {{ _rke2_bootstrap_server }} is {{ _first }}. Set rke2_vip_interface
       to an interface name every server has.
     quiet: true
   when: rke2_vip_manager == 'kubevip'

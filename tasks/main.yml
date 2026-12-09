@@ -39,7 +39,7 @@
 
 - name: Check the cluster bootstrap state
   # Unconditional on purpose: run_once, like the version lookup. Runs before
-  # the custom CA tasks, so a refused first server gets no fresh CA files in
+  # the custom CA tasks, so a refused bootstrap server gets no fresh CA files in
   # server/tls that would later be newer than the datastore.
   ansible.builtin.import_tasks: bootstrap_check.yml
   tags:
@@ -48,10 +48,10 @@
 - name: Configure custom CA certificates
   ansible.builtin.import_tasks: custom_ca_certs.yml
   when:
-    # RKE2 reads the custom CA files only when the first server initialises
+    # RKE2 reads the custom CA files only when the bootstrap server initialises
     # the cluster; joining servers receive the CA from the datastore and
     # refuse to start with newer local CA files.
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_custom_root_ca_cert | default('') | length > 0
     # A custom CA can be seeded either as a full root (cert + key) or as a root
     # cert plus an intermediate (cert + key) - e.g. an intermediate issued by
@@ -141,6 +141,6 @@
       rke2_manifests | default([]) | length > 0
       or rke2_addons | default([]) | length > 0
       or rke2_helmchartconfigs | default([]) | length > 0
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
   tags:
     - rke2_addons

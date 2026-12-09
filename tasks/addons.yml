@@ -1,7 +1,7 @@
 ---
 # addons.yml - Deploy raw manifests and optional cluster addons via RKE2 HelmChart CRDs
 # RKE2 watches {{ rke2_data_dir }}/server/manifests/ and applies the files automatically.
-# Only runs on the first server node. Manifests and addon files may carry
+# Only runs on the bootstrap server. Manifests and addon files may carry
 # secrets: they are 0600, no_log and kept out of --diff.
 
 - name: Ensure addons manifests directory exists
@@ -137,7 +137,7 @@
     label: "{{ item.name }}"
   register: _addon_delete
   changed_when: "'deleted' in _addon_delete.stdout"
-  delegate_to: "{{ groups['server_nodes'][0] }}"
+  delegate_to: "{{ _rke2_bootstrap_server }}"
   run_once: true
   when: rke2_addons_delete_on_disable | default(false) | bool
 
