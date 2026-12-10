@@ -351,6 +351,70 @@
           - "'docker.io' in (_reg_commented.content | b64decode | from_yaml).mirrors"
         fail_msg: a registry configuration that starts with a comment was not written
 
+# With no proxy set, the role removes /etc/default/rke2-server only when it
+# wrote the file (marker line). The converge's file is restored for verify.yml.
+- name: Remove only the proxy env file this role wrote
+  hosts: server_nodes
+  gather_facts: false
+  vars:
+    rke2_handler_wait_for_ready: false
+  tasks:
+    - name: Keep a copy of the converge's proxy env file
+      ansible.builtin.copy:
+        src: /etc/default/rke2-server
+        dest: /root/rke2-server.env
+        remote_src: true
+        mode: "0600"
+
+    - name: Write an env file managed elsewhere
+      ansible.builtin.copy:
+        dest: /etc/default/rke2-server
+        content: "RKE2_EXTRA=kept\n"
+        mode: "0600"
+
+    - name: Run the proxy tasks with no proxy set
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: proxy_setup.yml
+
+    - name: Stat the env file managed elsewhere
+      ansible.builtin.stat:
+        path: /etc/default/rke2-server
+      register: _foreign_env
+
+    - name: Put the converge's proxy env file back
+      ansible.builtin.copy:
+        src: /root/rke2-server.env
+        dest: /etc/default/rke2-server
+        remote_src: true
+        mode: "0600"
+
+    - name: Run the proxy tasks with no proxy set again
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: proxy_setup.yml
+
+    - name: Stat the env file this role wrote
+      ansible.builtin.stat:
+        path: /etc/default/rke2-server
+      register: _own_env
+
+    - name: Assert only the file this role wrote was removed
+      ansible.builtin.assert:
+        that:
+          - _foreign_env.stat.exists
+          - not _own_env.stat.exists
+        fail_msg: >-
+          env file managed elsewhere kept: {{ _foreign_env.stat.exists }},
+          env file of this role removed: {{ not _own_env.stat.exists }}
+
+    - name: Restore the converge's proxy env file
+      ansible.builtin.copy:
+        src: /root/rke2-server.env
+        dest: /etc/default/rke2-server
+        remote_src: true
+        mode: "0600"
+
 # Air-gap staging: the artifact names follow the node architecture and the
 # extra image tarballs are staged next to them for get.rke2.io.
 - name: Stage air-gap artifacts for the node architecture

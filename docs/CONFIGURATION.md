@@ -66,7 +66,7 @@ rke2-images-*.linux-<arch>.tar.zst # optional, see rke2_airgapped_additional_ima
 | `rke2_containerd_https_proxy` | `""` | HTTPS proxy for containerd. |
 | `rke2_containerd_no_proxy` | `""` | No-proxy list for containerd. |
 
-Setting any of these variables, including only a containerd one, writes `/etc/default/rke2-server` or `/etc/default/rke2-agent` with mode 0600 (proxy URLs may carry credentials). With none set, the file is removed.
+Setting any of these variables, including only a containerd one, writes `/etc/default/rke2-server` or `/etc/default/rke2-agent` with mode 0600 (proxy URLs may carry credentials). With none set, the file is removed when this role wrote it (it carries the `# Managed by Ansible - ansible-role-rke2` line); a file managed elsewhere is left alone.
 
 **Example:**
 

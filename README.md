@@ -367,7 +367,8 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 
 Any of these writes `/etc/default/rke2-server` or `/etc/default/rke2-agent`
 (mode 0600, since proxy URLs may carry credentials); with none set the file is
-removed.
+removed if this role wrote it (marker line), and a file managed elsewhere is
+left alone.
 
 ### Cloud Provider
 
