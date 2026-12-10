@@ -51,6 +51,7 @@ rke2-images-*.linux-<arch>.tar.zst # optional, see rke2_airgapped_additional_ima
 | `rke2_cluster_token` | `""` | Pre-set cluster token. When empty the role reads the `node-token` that RKE2 creates on the bootstrap server. Set this to a value from Vault for a fully declarative, auditable cluster token; the bootstrap server is configured with it too, and the role fails when it differs from the token of an existing cluster (rotate with `rke2 token rotate` first). |
 | `rke2_agent_token` | `""` | Optional separate token for agent nodes. When set, agents use this instead of `rke2_cluster_token` (less cluster access). Define it for all hosts; a value scoped to `server_nodes` only is still honoured on agents. |
 | `rke2_allow_downgrade` | `false` | Allow installing a version older than what is currently installed. Default `false` protects against accidental rollbacks. |
+| `rke2_allow_minor_skip` | `false` | Allow an upgrade that skips a Kubernetes minor version. Kubernetes supports one minor version per upgrade and RKE2 does not stop a skip, so by default the role fails when the target minor is more than one above the installed minor (or the major changes). Upgrade through each minor instead. |
 
 ---
 

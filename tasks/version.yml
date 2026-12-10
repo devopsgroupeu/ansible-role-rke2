@@ -93,6 +93,23 @@
     - _rke2_current_version != _rke2_target_version
     - _rke2_current_version is version(_rke2_target_version, '>', version_type='loose')
 
+# Kubernetes upgrades one minor version at a time, and RKE2 does not stop a
+# skip: "Nothing in the upgrade process will protect against unsupported
+# changes to the Kubernetes version."
+- name: Prevent skipping a Kubernetes minor version
+  vars:
+    _from: "{{ _rke2_current_version | regex_replace('^v?([0-9]+)[.]([0-9]+)[.].*$', '\\1 \\2') | split | map('int') | list }}"
+    _to: "{{ _rke2_target_version | regex_replace('^v?([0-9]+)[.]([0-9]+)[.].*$', '\\1 \\2') | split | map('int') | list }}"
+  ansible.builtin.fail:
+    msg: >-
+      Minor version skip blocked: {{ _rke2_current_version }} is installed but
+      {{ _rke2_target_version }} was requested. Upgrade to v{{ _from[0] }}.{{ _from[1] + 1 }}
+      first, or set rke2_allow_minor_skip: true to override.
+  when:
+    - not rke2_allow_minor_skip | default(false) | bool
+    - _rke2_current_version not in ['not_installed', 'unknown']
+    - _to[0] > _from[0] or (_to[0] == _from[0] and _to[1] > _from[1] + 1)
+
 - name: Decide whether RKE2 must be installed
   ansible.builtin.set_fact:
     _rke2_install_needed: >-

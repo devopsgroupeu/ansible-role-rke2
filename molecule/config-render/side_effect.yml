@@ -119,6 +119,49 @@
             that: ansible_failed_result.msg is search('ingress-nginx[+]traefik')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
+# The mock binary reports v1.37.3: v1.38 is the next minor, v1.39 skips one.
+- name: Refuse an upgrade that skips a Kubernetes minor version
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Run the version tasks with a target two minors ahead
+      block:
+        - name: Include the version tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: version.yml
+          vars:
+            rke2_version: v1.39.0+rke2r1
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: an upgrade from v1.37 to v1.39 was not refused
+      rescue:
+        - name: Assert the minor skip guard fired
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('Upgrade to v1[.]38 first')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
+    - name: Accept the next minor version
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: version.yml
+      vars:
+        rke2_version: v1.38.0+rke2r1
+
+    - name: Accept a skip with rke2_allow_minor_skip
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: version.yml
+      vars:
+        rke2_version: v1.39.0+rke2r1
+        rke2_allow_minor_skip: true
+
+    - name: Resolve the installed version again for the next plays
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: version.yml
+
 - name: Reject rke2_extra_config keys the role already renders
   hosts: server_nodes
   gather_facts: false

@@ -78,6 +78,15 @@ argument_specs:
           Allow installing a version older than what is currently installed.
           Set true only when a deliberate rollback is required.
 
+      rke2_allow_minor_skip:
+        type: bool
+        required: false
+        default: false
+        description: >
+          Allow an upgrade that skips a Kubernetes minor version (e.g. v1.35
+          to v1.37). Kubernetes upgrades one minor version at a time and RKE2
+          does not stop a skip, so by default the role fails.
+
       # -----------------------------------------------------------------------
       # Installation mode
       # -----------------------------------------------------------------------
