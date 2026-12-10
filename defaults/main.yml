@@ -615,7 +615,8 @@ rke2_wait_for_all_pods_to_be_ready: false
 # and for the node to report Ready before the next server restarts, and each
 # agent restart waits for the kubelet port (10250). Before it restarts, each
 # server also checks that every other server answers
-# https://<private_ip or ansible_host>:9345/ping and refuses to restart
+# https://<private_ip or ansible_host>:9345/ping (every server that held etcd
+# data when the batch started, or is in the batch) and refuses to restart
 # otherwise, so a server that did not come back stops the remaining server
 # restarts. Set false only when the nodes cannot answer these probes (e.g.
 # render-only test containers).

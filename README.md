@@ -637,7 +637,10 @@ next server restarts. Before it restarts, each server checks that every
 other server in `server_nodes` answers `https://<private_ip or ansible_host>:9345/ping` and
 refuses to restart otherwise, so a server that did not come back (or was
 already down) stops the remaining server restarts instead of breaking the
-etcd quorum. Agents restart `rke2_agent_restart_throttle` at a time
+etcd quorum. It checks the servers that held etcd data (or could not be
+checked) when the batch started and the servers of the batch, so with
+`serial: 1` a server of a later batch that is not installed yet does not
+stop a new cluster or a rebuilt server. Agents restart `rke2_agent_restart_throttle` at a time
 (default `1`) and wait for the kubelet port. Set
 `rke2_handler_wait_for_ready: false` only for nodes that cannot answer these
 probes.

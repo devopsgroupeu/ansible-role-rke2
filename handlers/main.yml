@@ -11,7 +11,10 @@
 # checks that every other server's supervisor answers /ping (at its
 # private_ip, else ansible_host, as for the keepalived peers) and refuses to
 # restart otherwise, so a server that did not come back (or was already down)
-# stops the rollout instead of costing etcd its quorum.
+# stops the rollout instead of costing etcd its quorum. It checks the servers
+# that held etcd data (or could not be checked) when this batch started, plus
+# the servers of this batch: with serial: 1, a server of a later batch that is
+# not installed yet is no etcd member and has no supervisor to answer.
 - name: Restart rke2-server
   ansible.builtin.shell: |
     set -o pipefail
@@ -23,7 +26,10 @@
       done
       return 1
     }
-    {% for peer in groups['server_nodes'] | default([]) if peer != inventory_hostname %}
+    {% set _peers = (_rke2_etcd_holders + _rke2_etcd_unknown + ansible_play_batch)
+                    if _rke2_etcd_holders is defined and _rke2_etcd_unknown is defined
+                    else groups['server_nodes'] | default([]) %}
+    {% for peer in groups['server_nodes'] | default([]) if peer != inventory_hostname and peer in _peers %}
     {% set addr = hostvars[peer]['private_ip'] | default(hostvars[peer]['ansible_host'] | default(peer)) | string %}
     {% set url = 'https://' ~ (('[' ~ addr ~ ']') if ':' in addr else addr) ~ ':9345/ping' %}
     peer_up {{ url | quote }} \

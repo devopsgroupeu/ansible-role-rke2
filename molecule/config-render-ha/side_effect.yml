@@ -252,6 +252,7 @@
 # throttle alone still runs the restart handler on every server after one of
 # them failed. The handler refuses to restart while another server's
 # supervisor is down, so a server that did not come back stops the rollout.
+# The down server holds etcd data, as a member of a running cluster does.
 - name: Refuse to restart servers while another server is down
   hosts: rke2-server2:rke2-server3
   gather_facts: false
@@ -263,6 +264,14 @@
 
     - name: Notify the restart handler with the first server down
       block:
+        - name: Give the first server etcd data
+          ansible.builtin.file:
+            path: /var/lib/rancher/rke2/server/db/etcd
+            state: directory
+            mode: "0700"
+          delegate_to: rke2-server1
+          run_once: true
+
         - name: Stop rke2-server on the first server
           ansible.builtin.systemd_service:
             name: rke2-server
@@ -270,10 +279,10 @@
           delegate_to: rke2-server1
           run_once: true
 
-        - name: Load the role handlers
+        - name: Load the role handlers and check which servers hold etcd data
           ansible.builtin.include_role:
             name: ansible-role-rke2
-            tasks_from: version.yml
+            tasks_from: bootstrap_check.yml
 
         - name: Trigger a server restart
           ansible.builtin.command: "true"
@@ -299,6 +308,13 @@
           delegate_to: rke2-server1
           run_once: true
 
+        - name: Remove the etcd data of the first server
+          ansible.builtin.file:
+            path: /var/lib/rancher/rke2/server/db/etcd
+            state: absent
+          delegate_to: rke2-server1
+          run_once: true
+
     - name: Read the rke2-server start time after
       ansible.builtin.command: systemctl show rke2-server -p ActiveEnterTimestampMonotonic --value # noqa: command-instead-of-module
       register: _started_after
@@ -308,6 +324,61 @@
       ansible.builtin.assert:
         that: _started_after.stdout == _started_before.stdout
         fail_msg: rke2-server restarted on {{ inventory_hostname }} while rke2-server1 was down
+
+# With serial: 1 on a new cluster, the servers of later batches are not
+# installed yet: no etcd member, no supervisor to answer. The peer check
+# skips a server outside the batch that holds no etcd data, so the restart
+# of the first batch goes ahead.
+- name: Restart a server while a server of a later batch is not installed
+  hosts: rke2-server2
+  gather_facts: false
+  tasks:
+    - name: Read the rke2-server start time before
+      ansible.builtin.command: systemctl show rke2-server -p ActiveEnterTimestampMonotonic --value # noqa: command-instead-of-module
+      register: _started_before
+      changed_when: false
+
+    - name: Notify the restart handler with a server that is not installed
+      block:
+        - name: Stop rke2-server on the first server, which holds no etcd data
+          ansible.builtin.systemd_service:
+            name: rke2-server
+            state: stopped
+          delegate_to: rke2-server1
+
+        - name: Load the role handlers and check which servers hold etcd data
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: bootstrap_check.yml
+
+        - name: Assert the first server holds no etcd data
+          ansible.builtin.assert:
+            that: "'rke2-server1' not in _rke2_etcd_holders + _rke2_etcd_unknown"
+            fail_msg: rke2-server1 holds etcd data, so the case does not test a server that is not installed
+
+        - name: Trigger a server restart
+          ansible.builtin.command: "true"
+          changed_when: true
+          notify: Restart rke2-server
+
+        - name: Run the restart handler now
+          ansible.builtin.meta: flush_handlers
+      always:
+        - name: Start rke2-server on the first server again
+          ansible.builtin.systemd_service:
+            name: rke2-server
+            state: started
+          delegate_to: rke2-server1
+
+    - name: Read the rke2-server start time after
+      ansible.builtin.command: systemctl show rke2-server -p ActiveEnterTimestampMonotonic --value # noqa: command-instead-of-module
+      register: _started_after
+      changed_when: false
+
+    - name: Assert rke2-server was restarted
+      ansible.builtin.assert:
+        that: _started_after.stdout != _started_before.stdout
+        fail_msg: rke2-server did not restart on {{ inventory_hostname }}
 
 # The bootstrap server does not depend on the inventory order: the first
 # server that holds etcd data, else the first server, unless
