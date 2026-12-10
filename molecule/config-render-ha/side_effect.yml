@@ -392,6 +392,25 @@
         that: _started_after.stdout != _started_before.stdout
         fail_msg: rke2-server did not restart on {{ inventory_hostname }}
 
+# When the etcd leader stops, every API server stalls until a new leader is
+# elected. The restart script hands the leadership of a leading member to a
+# started voter before the restart (the mock etcdctl offers dddd), and leaves
+# a follower alone.
+- name: Hand the etcd leadership over before a server restarts
+  hosts: rke2-server2
+  gather_facts: false
+  tasks:
+    - name: Load the role handlers and check which servers hold etcd data
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: bootstrap_check.yml
+
+    - name: Restart a leading and then a following member
+      ansible.builtin.include_tasks: tasks/restart-etcd-member.yml
+      loop: [true, false]
+      loop_control:
+        loop_var: _leads
+
 # The bootstrap server does not depend on the inventory order: the first
 # server that holds etcd data, else the first server, unless
 # rke2_bootstrap_server names one. Facts of the last case stay set, so the

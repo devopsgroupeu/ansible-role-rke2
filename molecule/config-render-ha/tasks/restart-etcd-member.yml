@@ -1,0 +1,45 @@
+---
+# Included by side_effect.yml once as the etcd leader (_leads true) and once
+# as a follower: restarts rke2-server through the restart handler and checks
+# the leadership handover in the mock kubectl log.
+- name: Make this member lead the cluster ({{ _leads }})
+  ansible.builtin.file:
+    path: /tmp/rke2-mock-etcd-leader
+    state: "{{ 'touch' if _leads else 'absent' }}"
+    mode: "0644"
+
+- name: Clear the mock kubectl log
+  ansible.builtin.copy:
+    dest: /tmp/rke2-mock-kubectl.log
+    content: ""
+    mode: "0644"
+
+- name: Trigger a server restart
+  ansible.builtin.command: "true"
+  changed_when: true
+  notify: Restart rke2-server
+
+- name: Run the restart handler now
+  ansible.builtin.meta: flush_handlers
+
+- name: Read the kubectl calls of the restart
+  ansible.builtin.slurp:
+    src: /tmp/rke2-mock-kubectl.log
+  register: _restart_log
+
+- name: Assert the leadership moved to the started voter before the restart, and only from a leader
+  vars:
+    _lines: "{{ (_restart_log.content | b64decode).splitlines() }}"
+    _moves: "{{ _lines | select('search', ' etcdctl .*move-leader ') | list }}"
+    _ready: "{{ _lines | select('search', ' get node .* -o jsonpath=') | list }}"
+  ansible.builtin.assert:
+    that: >-
+      (_moves | length == 1 and _ready | length > 0 and _moves[0] is search('move-leader dddd$')
+       and _lines.index(_moves[0]) < _lines.index(_ready[0]))
+      if _leads else (_moves | length == 0)
+    fail_msg: "leader {{ _leads }}: kubectl calls were {{ _lines }}"
+
+- name: Remove the leader marker
+  ansible.builtin.file:
+    path: /tmp/rke2-mock-etcd-leader
+    state: absent

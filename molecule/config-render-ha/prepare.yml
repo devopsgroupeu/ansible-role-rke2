@@ -107,7 +107,9 @@
     # one second apart and the verify step can tell them from parallel ones.
     # Every call is logged so tests can check which node name was used. While
     # /tmp/rke2-mock-notready holds a count above 0, a call reports the node
-    # NotReady and counts down.
+    # NotReady and counts down. etcdctl in the etcd pod answers at once: the
+    # member leads the cluster while /tmp/rke2-mock-etcd-leader exists, and
+    # its peers are one unstarted member, one learner and one voter (dddd).
     - name: Create mock kubectl
       ansible.builtin.copy:
         dest: /var/lib/rancher/rke2/bin/kubectl
@@ -115,6 +117,25 @@
         content: |
           #!/bin/bash
           echo "$*" >> /tmp/rke2-mock-kubectl.log
+          case "$*" in
+            *" etcdctl "*"endpoint status -w fields"*)
+              leader=22
+              [ -e /tmp/rke2-mock-etcd-leader ] && leader=11
+              printf '"MemberID" : 11\n"Leader" : %s\n' "${leader}"
+              exit 0 ;;
+            *" etcdctl "*"endpoint status -w simple"*)
+              echo "127.0.0.1:2379, aaaa, 3.6.0, 3.6.0, 20 MB, 20 MB, 0%, 2.1 GB, true, false, 2, 10, 10, , , false"
+              exit 0 ;;
+            *" etcdctl "*"member list -w simple"*)
+              echo "aaaa, started, self, https://10.0.0.1:2380, https://10.0.0.1:2379, false"
+              echo "bbbb, unstarted, , https://10.0.0.2:2380, , false"
+              echo "cccc, started, learner, https://10.0.0.3:2380, https://10.0.0.3:2379, true"
+              echo "dddd, started, peer, https://10.0.0.4:2380, https://10.0.0.4:2379, false"
+              exit 0 ;;
+            *" etcdctl "*"move-leader "*)
+              echo "Leadership transferred from aaaa to ${*: -1}"
+              exit 0 ;;
+          esac
           sleep 1
           status=Ready ready=True
           n="$(cat /tmp/rke2-mock-notready 2>/dev/null || echo 0)"

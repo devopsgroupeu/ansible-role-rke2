@@ -11,12 +11,18 @@
   servers that held etcd data (or could not be checked) when this batch
   started, plus the servers of this batch: with serial: 1, a server of a later
   batch that is not installed yet is no etcd member and has no supervisor to
-  answer. After the restart, wait for the supervisor /ping and the node
-  Ready condition. Agents: wait for the kubelet port.
+  answer. Then, if this server's etcd member leads the cluster, hand the
+  leadership to another started member. After the restart, wait for the
+  supervisor /ping and the node Ready condition. Agents: wait for the kubelet
+  port.
 #}
 {% set _server = _rke2_restart_service == 'rke2-server' %}
 {% set _wait = rke2_handler_wait_for_ready | bool %}
 set -o pipefail
+{% if _server %}
+node="{{ rke2_node_name | default('') }}"
+[ -n "${node}" ] || node="$(hostname | tr '[:upper:]' '[:lower:]')"
+{% endif %}
 {% if _server and _wait %}
 peer_up() {
   for _ in $(seq 1 6); do
@@ -34,6 +40,31 @@ peer_up() {
 peer_up {{ url | quote }} \
   || { echo "not restarting rke2-server: {{ peer }} does not answer {{ url }}; restarting this server too could break the etcd quorum" >&2; exit 1; }
 {% endfor %}
+{% endif %}
+{% if _server %}
+# An upgrade replaces the etcd static pod. When the etcd leader stops, the
+# cluster has no leader until the election timeout, and every API server
+# stalls for seconds (seen live on RKE2 upgrades). So a leading member hands
+# the leadership to another started member first. Best effort: when that
+# fails, the restart goes ahead and only costs the stall.
+etcd_tls={{ (rke2_data_dir ~ '/server/tls/etcd') | quote }}
+etcdctl_local() {
+  timeout 30 {{ rke2_data_dir }}/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml \
+    -n kube-system exec "etcd-${node}" -- etcdctl --cacert "${etcd_tls}/server-ca.crt" \
+    --cert "${etcd_tls}/server-client.crt" --key "${etcd_tls}/server-client.key" "$@"
+}
+status="$(etcdctl_local endpoint status -w fields 2>/dev/null || true)"
+member="$(sed -n 's/^"MemberID" : \([0-9]*\)$/\1/p' <<<"${status}")"
+leader="$(sed -n 's/^"Leader" : \([0-9]*\)$/\1/p' <<<"${status}")"
+if [ -n "${member}" ] && [ "${member}" = "${leader}" ]; then
+  # -w simple prints member IDs in hex, as move-leader takes them.
+  self="$(etcdctl_local endpoint status -w simple 2>/dev/null | awk -F', ' 'NR == 1 {print $2}')"
+  target="$(etcdctl_local member list -w simple 2>/dev/null \
+    | awk -F', ' -v self="${self}" '$2 == "started" && $6 == "false" && $1 != self {print $1; exit}')"
+  if [ -z "${self}" ] || [ -z "${target}" ] || ! etcdctl_local move-leader "${target}"; then
+    echo "could not hand the etcd leadership of ${node} to another member; the API may stall while it restarts" >&2
+  fi
+fi
 {% endif %}
 {% if _rke2_restart_install | default('') | length > 0 %}
 # The RPM restarts a running service inside the package transaction
@@ -56,8 +87,6 @@ for _ in $(seq 1 60); do
 done
 curl -ksf --max-time 5 -o /dev/null https://127.0.0.1:9345/ping \
   || { echo "rke2-server supervisor did not answer https://127.0.0.1:9345/ping" >&2; exit 1; }
-node="{{ rke2_node_name | default('') }}"
-[ -n "${node}" ] || node="$(hostname | tr '[:upper:]' '[:lower:]')"
 for _ in $(seq 1 120); do
   ready="$({{ rke2_data_dir }}/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml \
     get node "${node}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"

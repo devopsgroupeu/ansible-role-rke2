@@ -643,7 +643,11 @@ already down) stops the remaining server restarts instead of breaking the
 etcd quorum. It checks the servers that held etcd data (or could not be
 checked) when the batch started and the servers of the batch, so with
 `serial: 1` a server of a later batch that is not installed yet does not
-stop a new cluster or a rebuilt server. Agents restart `rke2_agent_restart_throttle` at a time
+stop a new cluster or a rebuilt server. A server whose etcd member leads the
+cluster then hands the leadership to another started member (`etcdctl
+move-leader` in its etcd pod), so its restart costs no leader election, which
+stalls every API server for seconds; when the handover fails, the restart goes
+ahead. Agents restart `rke2_agent_restart_throttle` at a time
 (default `1`) and wait for the kubelet port. Set
 `rke2_handler_wait_for_ready: false` only for nodes that cannot answer these
 probes.
