@@ -452,6 +452,8 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 > default on EL) brings the `rke2-selinux` policy, which also carries the
 > `iscsid_t` fix Longhorn needs; with `rke2_install_method: tar` or
 > `rke2_airgapped`, install `rke2-selinux` yourself (RKE2 docs, SELinux).
+> Switching from `false` to `true` does not restore enforcing: run
+> `setenforce 1` and set `SELINUX=enforcing` in `/etc/selinux/config` yourself.
 > Ubuntu and Debian have no SELinux: there the role ignores `rke2_selinux`.
 
 > **Secrets encryption at rest:** RKE2 enables secrets encryption (aescbc) by
