@@ -383,7 +383,7 @@ removed.
 | `rke2_drain_additional_args` | `--timeout=120s` | Extra arguments passed to `kubectl drain` |
 | `rke2_wait_for_all_pods_to_be_ready` | `false` | Wait for all pods to be Running/Succeeded after uncordon |
 | `rke2_handler_wait_for_ready` | `true` | Restart handlers wait for the supervisor `/ping` and node Ready (servers) or the kubelet port (agents) before the next node restarts; a server does not restart while another server's `/ping` fails |
-| `rke2_agent_restart_throttle` | `1` | Maximum number of agents restarted at the same time |
+| `rke2_agent_restart_throttle` | `1` | Maximum number of agents restarted (or upgraded) at the same time |
 
 ### Kubeconfig
 
@@ -631,8 +631,8 @@ The role copies all artifacts to the target nodes and runs the install script lo
 
 ## Rolling Upgrades
 
-When a run changes the RKE2 version or `config.yaml`, the restart handlers
-restart **servers one at a time**: each restart waits for the supervisor
+When a run changes `config.yaml` (or another file RKE2 reads at start), the
+restart handlers restart **servers one at a time**: each restart waits for the supervisor
 (`https://127.0.0.1:9345/ping`) and for the node to report Ready before the
 next server restarts. Before it restarts, each server checks that every
 other server in `server_nodes` answers `https://<private_ip or ansible_host>:9345/ping` and
@@ -646,10 +646,20 @@ stop a new cluster or a rebuilt server. Agents restart `rke2_agent_restart_throt
 `rke2_handler_wait_for_ready: false` only for nodes that cannot answer these
 probes.
 
-The handlers only serialise the restarts: a server that comes back with its
-supervisor up but stays NotReady, or an agent that fails its restart, fails
-only that host, and the remaining nodes still restart. To stop at the first
-failure, run the role with `serial: 1` as in the upgrade example below.
+When a run changes the RKE2 version of a node that is already installed, the
+role upgrades it in one task with the same checks: install, restart (unless
+the install restarted it), wait. The RPM install (the default on yum/dnf
+hosts) restarts a running service inside the package transaction, so the role
+never installs on more than one server, or more than
+`rke2_agent_restart_throttle` agents, at a time. Within one play every server
+upgrades before the first agent. The upgrade runs after every config change of
+the run, so the node restarts once and the handler skips it.
+
+The handlers and the upgrade only serialise the restarts: a server that comes
+back with its supervisor up but stays NotReady, or an agent that fails its
+restart, fails only that host, and the remaining nodes still restart. To stop
+at the first failure, run the role with `serial: 1` as in the upgrade example
+below.
 
 **Upgrading the role to the bootstrap server choice:** without
 `rke2_server_join_address`, servers and agents (without a VIP or
@@ -660,9 +670,9 @@ bootstrap server, so each of them restarts once (servers one at a time). Set
 `rke2_server_join_address` to the old address to avoid that.
 
 RKE2 upstream: "Upgrade the server nodes first, one at a time. Once all servers
-have been upgraded, you may then upgrade agent nodes." A real upgrade therefore
-runs the **full role** with `serial: 1`, servers in the first play and agents in
-the second:
+have been upgraded, you may then upgrade agent nodes." One play over all nodes
+does that (linear strategy). To stop at the first failed node, run the **full
+role** with `serial: 1`, servers in the first play and agents in the second:
 
 ```yaml
 - name: Upgrade RKE2 servers

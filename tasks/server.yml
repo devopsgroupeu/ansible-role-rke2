@@ -63,6 +63,8 @@
 # mode), so get.rke2.io installs exactly what the role compared against
 # instead of resolving the channel again from its own default URL. The
 # channel is still passed: the RPM method picks its repository from it.
+# These two install a new node; an installed node is upgraded further down,
+# one server at a time.
 - name: Install RKE2 server (internet)
   ansible.builtin.shell: |
     set -o pipefail
@@ -78,7 +80,7 @@
   notify: Restart rke2-server
   when:
     - not (rke2_airgapped | default(false) | bool)
-    - _rke2_install_needed | bool
+    - _rke2_current_version == 'not_installed'
 
 - name: Install RKE2 server (air-gapped)
   ansible.builtin.command: sh /tmp/rke2-install.sh
@@ -93,7 +95,7 @@
   notify: Restart rke2-server
   when:
     - rke2_airgapped | default(false) | bool
-    - _rke2_install_needed | bool
+    - _rke2_current_version == 'not_installed'
 
 - name: Ensure /etc/rancher/rke2 directory exists
   ansible.builtin.file:
@@ -139,6 +141,11 @@
   when:
     - rke2_etcd_s3_enabled | default(false) | bool
     - "'BEGIN CERTIFICATE' in rke2_etcd_s3_endpoint_ca | default('')"
+
+# Before the first start and before the upgrade below: RKE2 reads
+# registries.yaml only at start.
+- name: Configure the private registries
+  ansible.builtin.import_tasks: registries.yml
 
 - name: Configure RKE2 server (bootstrap server)
   ansible.builtin.template:
@@ -239,6 +246,39 @@
     - inventory_hostname != _rke2_bootstrap_server
     - not (ansible_check_mode and _rke2_install_needed | bool)
 
+# An install on a node that runs RKE2 is an upgrade. The RPM (the default on
+# yum/dnf hosts) restarts a running rke2-server inside the package
+# transaction, so a plain install task would restart every server at once.
+# Each server is upgraded and restarted in ONE task, one server at a time,
+# behind the peer check and Ready wait of the restart handler
+# (templates/rke2-restart.sh.j2). It runs after every config change of this
+# run, so this restart applies them too and the handler skips the node.
+# Agents follow in agent.yml, after every server.
+- name: Upgrade RKE2 on a running server, one server at a time
+  ansible.builtin.shell:
+    cmd: "{{ lookup('ansible.builtin.template', 'rke2-restart.sh.j2') }}"
+    executable: /bin/bash
+  vars:
+    _rke2_restart_service: rke2-server
+    _rke2_restart_install: >-
+      {{ 'sh /tmp/rke2-install.sh' if rke2_airgapped | default(false) | bool
+         else 'curl -sfL https://get.rke2.io | sh -' }}
+  environment:
+    INSTALL_RKE2_VERSION: "{{ _rke2_target_version }}"
+    INSTALL_RKE2_CHANNEL: "{{ rke2_channel if (rke2_version | default('') | length == 0) else '' }}"
+    INSTALL_RKE2_TYPE: "server"
+    INSTALL_RKE2_METHOD: "{{ rke2_install_method }}"
+    INSTALL_RKE2_ARTIFACT_PATH: >-
+      {{ '/tmp/rke2-artifacts' if (rke2_airgapped | default(false) | bool
+         and rke2_airgapped_artifacts_dir | length > 0) else '' }}
+    INSTALL_RKE2_AGENT_IMAGES_DIR: "{{ (rke2_data_dir ~ '/agent/images') if rke2_airgapped | default(false) | bool else '' }}"
+  throttle: 1
+  changed_when: true
+  register: _rke2_server_upgraded
+  when:
+    - _rke2_install_needed | bool
+    - _rke2_current_version != 'not_installed'
+
 - name: Apply custom ingress-nginx HelmChartConfig (controller includes ingress-nginx)
   ansible.builtin.template:
     src: rke2-ingress-nginx-config.yml.j2
@@ -283,9 +323,6 @@
     - rke2_cni != 'default'
     - _rke2_cni_values | length > 0
     - inventory_hostname == _rke2_bootstrap_server
-
-- name: Configure the private registries
-  ansible.builtin.import_tasks: registries.yml
 
 - name: Ensure .kube directory exists
   ansible.builtin.file:
