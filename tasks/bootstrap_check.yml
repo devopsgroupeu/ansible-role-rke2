@@ -16,9 +16,14 @@
   run_once: true
   when: rke2_bootstrap_server | length > 0
 
+# etcd data means the WAL directory, RKE2's own test for an initialised
+# etcd (IsInitialized). A join that failed (a duplicate node name, say)
+# leaves an empty server/db/etcd behind; counting that would make a rebuilt
+# server the bootstrap server of the next run, and it would initialise a
+# second cluster.
 - name: Check which servers already hold etcd data
   ansible.builtin.stat:
-    path: "{{ rke2_data_dir }}/server/db/etcd"
+    path: "{{ rke2_data_dir }}/server/db/etcd/member/wal"
   delegate_to: "{{ item }}"
   loop: "{{ groups['server_nodes'] | default([]) }}"
   register: _rke2_etcd_data

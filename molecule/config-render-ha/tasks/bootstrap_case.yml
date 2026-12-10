@@ -13,7 +13,7 @@
 
 - name: Create etcd data for case {{ _case.name }}
   ansible.builtin.file:
-    path: /var/lib/rancher/rke2/server/db/etcd
+    path: /var/lib/rancher/rke2/server/db/etcd/member/wal
     state: directory
     mode: "0700"
   delegate_to: "{{ item }}"

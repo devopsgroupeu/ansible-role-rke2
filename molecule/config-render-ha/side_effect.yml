@@ -266,7 +266,7 @@
       block:
         - name: Give the first server etcd data
           ansible.builtin.file:
-            path: /var/lib/rancher/rke2/server/db/etcd
+            path: /var/lib/rancher/rke2/server/db/etcd/member/wal
             state: directory
             mode: "0700"
           delegate_to: rke2-server1
@@ -453,7 +453,7 @@
 
     - name: Create etcd data on the second server
       ansible.builtin.file:
-        path: /var/lib/rancher/rke2/server/db/etcd
+        path: /var/lib/rancher/rke2/server/db/etcd/member/wal
         state: directory
         mode: "0700"
       delegate_to: rke2-server2
@@ -466,7 +466,7 @@
 
     - name: Create etcd data on the first server, as if it joined
       ansible.builtin.file:
-        path: /var/lib/rancher/rke2/server/db/etcd
+        path: /var/lib/rancher/rke2/server/db/etcd/member/wal
         state: directory
         mode: "0700"
       delegate_to: rke2-server1
@@ -481,6 +481,60 @@
       ansible.builtin.assert:
         that: _rke2_bootstrap_server == 'rke2-server2'
         fail_msg: the bootstrap server moved to {{ _rke2_bootstrap_server }} in a later batch
+
+    - name: Remove the etcd data again
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db
+        state: absent
+      delegate_to: "{{ item }}"
+      loop: [rke2-server1, rke2-server2]
+      run_once: true
+
+# A join that failed (a duplicate node name, say) leaves an empty
+# server/db/etcd on the rebuilt server. RKE2 counts only db/etcd/member/wal
+# as an initialised etcd, so the role must too: else the rebuilt first
+# server becomes the bootstrap server of the next run and initialises a
+# second cluster.
+- name: Ignore the empty etcd directory of a failed join
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Forget the bootstrap server chosen earlier in this run
+      ansible.builtin.set_fact:
+        _rke2_run_bootstrap_server: ""
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+
+    - name: Leave an empty etcd directory on the first server
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db/etcd
+        state: directory
+        mode: "0700"
+      delegate_to: rke2-server1
+      run_once: true
+
+    - name: Create etcd data on the second server
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db/etcd/member/wal
+        state: directory
+        mode: "0700"
+      delegate_to: rke2-server2
+      run_once: true
+
+    - name: Run the bootstrap check
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: bootstrap_check.yml
+
+    - name: Assert the server with etcd data is the bootstrap server
+      ansible.builtin.assert:
+        that:
+          - _rke2_bootstrap_server == 'rke2-server2'
+          - _rke2_etcd_holders == ['rke2-server2']
+        fail_msg: >-
+          bootstrap server {{ _rke2_bootstrap_server }}, etcd data on
+          {{ _rke2_etcd_holders | join(', ') }}: the empty etcd directory counted
 
     - name: Remove the etcd data again
       ansible.builtin.file:
@@ -526,7 +580,7 @@
   tasks:
     - name: Create etcd data on the second server
       ansible.builtin.file:
-        path: /var/lib/rancher/rke2/server/db/etcd
+        path: /var/lib/rancher/rke2/server/db/etcd/member/wal
         state: directory
         mode: "0700"
       delegate_to: rke2-server2

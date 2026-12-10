@@ -249,8 +249,9 @@ order of `server_nodes` does not matter:
 
 1. `rke2_bootstrap_server`, when set;
 2. else the first server in `server_nodes` that already holds etcd data
-   (`<rke2_data_dir>/server/db/etcd`), so a rebuilt or reordered server joins
-   the running cluster;
+   (`<rke2_data_dir>/server/db/etcd/member/wal`, RKE2's own test; the empty
+   `server/db/etcd` a failed join leaves behind does not count), so a rebuilt
+   or reordered server joins the running cluster;
 3. else, on a new cluster, the first server in `server_nodes`.
 
 The role refuses to go on when the bootstrap server has no etcd data while
