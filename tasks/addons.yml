@@ -4,13 +4,16 @@
 # Only runs on the bootstrap server. Manifests and addon files may carry
 # secrets: they are 0600, no_log and kept out of --diff.
 
+# 0755, the mode RKE2 itself sets on every start: any other mode is reset by
+# the next restart and reported as a change by the run after it. The parent
+# directory is 0700 and the files are 0600.
 - name: Ensure addons manifests directory exists
   ansible.builtin.file:
     path: "{{ rke2_data_dir }}/server/manifests"
     state: directory
     owner: root
     group: root
-    mode: "0750"
+    mode: "0755"
 
 # Only names go into the messages below: entries and addons carry secrets.
 - name: Assert raw manifest entries are complete and unique

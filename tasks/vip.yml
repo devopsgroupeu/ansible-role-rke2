@@ -133,13 +133,14 @@
 # auth, avoiding the token issue that affects static pods.
 # RKE2 applies everything in server/manifests/ automatically at startup.
 
+# 0755 as RKE2 sets it on every start (see tasks/addons.yml).
 - name: Ensure RKE2 server manifests directory exists
   ansible.builtin.file:
     path: "{{ rke2_data_dir }}/server/manifests"
     state: directory
     owner: root
     group: root
-    mode: "0750"
+    mode: "0755"
   when: rke2_vip_manager == 'kubevip'
 
 - name: Deploy kube-vip RBAC manifest
