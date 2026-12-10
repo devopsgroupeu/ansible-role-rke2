@@ -763,6 +763,8 @@ argument_specs:
           - iptables
         description: >
           OS packages to install before RKE2. curl and iptables are required.
+          curl is skipped where /usr/bin/curl exists (curl-minimal on EL9
+          conflicts with the curl package).
           Add extras such as jq or htop here.
 
       rke2_longhorn_prerequisites:

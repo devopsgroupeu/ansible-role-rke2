@@ -66,9 +66,20 @@
     - "'nm-cloud-setup.service' in ansible_facts.services"
     - "ansible_facts.services['nm-cloud-setup.service']['status'] not in ['not-found', 'masked']"
 
+# EL9 minimal and container images ship curl-minimal, which conflicts with
+# the curl package. Any curl binary serves get.rke2.io and the health checks,
+# so curl is installed only where none exists.
+- name: Check for a curl binary
+  ansible.builtin.stat:
+    path: /usr/bin/curl
+  register: _rke2_curl_binary
+  check_mode: false
+
 - name: Ensure required packages are installed
   ansible.builtin.package:
-    name: "{{ rke2_additional_packages }}"
+    name: >-
+      {{ rke2_additional_packages | reject('equalto', 'curl') | list
+         if _rke2_curl_binary.stat.exists else rke2_additional_packages }}
     state: present
 
 - name: Set SELinux to permissive when rke2_selinux is disabled (RHEL-family)

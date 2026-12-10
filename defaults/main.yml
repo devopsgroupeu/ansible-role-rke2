@@ -340,6 +340,8 @@ rke2_cert_rotation_stagger_minutes: 30
 # ----------------------------------------------------------------------------
 # Additional packages
 # ----------------------------------------------------------------------------
+# curl is skipped where /usr/bin/curl exists: EL9 curl-minimal conflicts with
+# the curl package.
 rke2_additional_packages:
   - curl      # required
   - iptables  # required
