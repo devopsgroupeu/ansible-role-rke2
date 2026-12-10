@@ -18,13 +18,13 @@
       ingress-nginx+traefik to migrate (nginx stays the default class) or traefik.
   when: rke2_ingress_controller == 'ingress-nginx'
 
-- name: Check for the token of an existing cluster on the first server
+- name: Check for the token of an existing cluster on the bootstrap server
   ansible.builtin.stat:
     path: "{{ rke2_data_dir }}/server/token"
   register: _rke2_existing_token_file
   check_mode: false
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_cluster_token | default('') | length > 0
 
 - name: Read the token of the existing cluster
@@ -34,7 +34,7 @@
   no_log: true
   check_mode: false
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_cluster_token | default('') | length > 0
     - _rke2_existing_token_file.stat.exists
 
@@ -55,7 +55,7 @@
       rke2_cluster_token.
     quiet: true
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_cluster_token | default('') | length > 0
     - _rke2_existing_token_file.stat.exists
 
@@ -114,6 +114,18 @@
   when:
     - rke2_audit_policy | default('') | length > 0
 
+- name: Deploy the Pod Security admission config
+  ansible.builtin.copy:
+    content: >-
+      {{ rke2_pod_security_admission_config if rke2_pod_security_admission_config is string
+         else rke2_pod_security_admission_config | to_nice_yaml(indent=2) }}
+    dest: /etc/rancher/rke2/pod-security-admission-config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart rke2-server
+  when: rke2_pod_security_admission_config | default('') | length > 0
+
 # RKE2 reads etcd-s3-endpoint-ca as a file path or as base64 data, so a PEM
 # bundle is written to a file and the config references the file.
 - name: Write the etcd S3 endpoint CA bundle
@@ -128,7 +140,7 @@
     - rke2_etcd_s3_enabled | default(false) | bool
     - "'BEGIN CERTIFICATE' in rke2_etcd_s3_endpoint_ca | default('')"
 
-- name: Configure RKE2 server (first node)
+- name: Configure RKE2 server (bootstrap server)
   ansible.builtin.template:
     src: server-config.yml.j2
     dest: /etc/rancher/rke2/config.yaml
@@ -137,15 +149,15 @@
     mode: "0600"
   notify: Restart rke2-server
   no_log: true
-  when: inventory_hostname == groups['server_nodes'][0]
+  when: inventory_hostname == _rke2_bootstrap_server
 
-- name: Enable and start RKE2 server (first node)
+- name: Enable and start RKE2 server (bootstrap server)
   ansible.builtin.systemd_service:
     name: rke2-server
     state: started
     enabled: true
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - not (ansible_check_mode and _rke2_install_needed | bool)
 
 - name: Use pre-set cluster token
@@ -153,7 +165,7 @@
     _rke2_cluster_token: "{{ rke2_cluster_token }}"
   no_log: true
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_cluster_token | default('') | length > 0
 
 - name: Wait for RKE2 server node-token to be created
@@ -162,18 +174,18 @@
     timeout: 300
   check_mode: false
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_cluster_token | default('') | length == 0
     - not (ansible_check_mode and _rke2_install_needed | bool)
 
-- name: Fetch cluster token from first node
+- name: Fetch cluster token from the bootstrap server
   ansible.builtin.slurp:
     src: "{{ rke2_data_dir }}/server/node-token"
   register: _rke2_node_token
   no_log: true
   check_mode: false
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_cluster_token | default('') | length == 0
     - not (ansible_check_mode and _rke2_install_needed | bool)
 
@@ -182,26 +194,26 @@
     _rke2_cluster_token: "{{ _rke2_node_token.content | b64decode | trim }}"
   no_log: true
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_cluster_token | default('') | length == 0
     - _rke2_node_token.content is defined
 
 - name: Resolve the cluster join token (additional nodes)
   ansible.builtin.import_tasks: token.yml
-  when: inventory_hostname != groups['server_nodes'][0]
+  when: inventory_hostname != _rke2_bootstrap_server
 
-- name: Wait for RKE2 first server registration API to be available
+- name: Wait for RKE2 bootstrap server registration API to be available
   ansible.builtin.wait_for:
     host: >-
       {{ rke2_server_join_address if rke2_server_join_address | default('') | length > 0
-         else hostvars[groups['server_nodes'][0]]['ansible_host'] | default(groups['server_nodes'][0]) }}
+         else _rke2_bootstrap_ip }}
     port: 9345
     timeout: 300
   when:
-    - inventory_hostname != groups['server_nodes'][0]
+    - inventory_hostname != _rke2_bootstrap_server
     - groups['server_nodes'] | length > 1
-    # Check mode does not start a first server that is not installed yet.
-    - not (ansible_check_mode and hostvars[groups['server_nodes'][0]]['_rke2_install_needed'] | default(false) | bool)
+    # Check mode does not start a bootstrap server that is not installed yet.
+    - not (ansible_check_mode and hostvars[_rke2_bootstrap_server]['_rke2_install_needed'] | default(false) | bool)
 
 - name: Configure RKE2 server (additional nodes)
   ansible.builtin.template:
@@ -212,7 +224,7 @@
     mode: "0600"
   notify: Restart rke2-server
   no_log: true
-  when: inventory_hostname != groups['server_nodes'][0]
+  when: inventory_hostname != _rke2_bootstrap_server
 
 - name: Enable and start RKE2 server (additional nodes)
   ansible.builtin.systemd_service:
@@ -224,7 +236,7 @@
   register: rke2_server_status
   until: not rke2_server_status.failed
   when:
-    - inventory_hostname != groups['server_nodes'][0]
+    - inventory_hostname != _rke2_bootstrap_server
     - not (ansible_check_mode and _rke2_install_needed | bool)
 
 - name: Apply custom ingress-nginx HelmChartConfig (controller includes ingress-nginx)
@@ -233,13 +245,16 @@
     dest: "{{ rke2_data_dir }}/server/manifests/rke2-ingress-nginx-config.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
+  # Values may carry secrets, like the rke2_helmchartconfigs files.
+  no_log: true
+  diff: false
   when:
     - rke2_ingress_controller in ['ingress-nginx', 'ingress-nginx+traefik']
     - rke2_ingress_nginx_config is defined
     - rke2_ingress_nginx_config | trim | length > 0
     - not rke2_ingress_nginx_config | trim | regex_search('^#')
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
 
 - name: Apply custom Traefik HelmChartConfig (controller includes traefik)
   ansible.builtin.template:
@@ -247,12 +262,15 @@
     dest: "{{ rke2_data_dir }}/server/manifests/rke2-traefik-config.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
+  # Values may carry secrets, like the rke2_helmchartconfigs files.
+  no_log: true
+  diff: false
   when:
     - rke2_ingress_controller in ['traefik', 'ingress-nginx+traefik']
     - rke2_traefik_config | trim | length > 0
     - not rke2_traefik_config | trim | regex_search('^#')
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
 
 - name: Configure CNI-specific settings
   ansible.builtin.template:
@@ -262,10 +280,9 @@
     group: root
     mode: "0644"
   when:
-    - rke2_cni is defined
     - rke2_cni != 'default'
-    - rke2_cni_configs is defined and rke2_cni_configs[rke2_cni] is defined
-    - inventory_hostname == groups['server_nodes'][0]
+    - _rke2_cni_values | length > 0
+    - inventory_hostname == _rke2_bootstrap_server
 
 - name: Configure the private registries
   ansible.builtin.import_tasks: registries.yml
@@ -283,7 +300,7 @@
     remote_src: true
     mode: "0600"
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - not (ansible_check_mode and _rke2_install_needed | bool)
 
 # The kubeconfig is read and rewritten in memory and written once, so a rerun
@@ -295,7 +312,7 @@
   no_log: true
   check_mode: false
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_kubeconfig_download | default(false) | bool
     - not (ansible_check_mode and _rke2_install_needed | bool)
 
@@ -312,7 +329,7 @@
       {{ (rke2_kubeconfig_output_path | expanduser) if (rke2_kubeconfig_output_path | expanduser) is abs
          else playbook_dir ~ '/' ~ rke2_kubeconfig_output_path }}
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_kubeconfig_download | default(false) | bool
 
 # No mode: an existing directory (e.g. playbook_dir) keeps its permissions.
@@ -323,7 +340,7 @@
   delegate_to: localhost
   become: false
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_kubeconfig_download | default(false) | bool
 
 - name: Write the kubeconfig on the Ansible controller
@@ -340,6 +357,6 @@
   # downloaded kubeconfig is owned by the connecting user.
   become: false
   when:
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_kubeconfig_download | default(false) | bool
     - _rke2_kubeconfig.content is defined

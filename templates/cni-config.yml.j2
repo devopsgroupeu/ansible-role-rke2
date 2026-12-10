@@ -7,6 +7,4 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
-{% if rke2_cni_configs[rke2_cni] is defined %}
-{{ rke2_cni_configs[rke2_cni] | to_nice_yaml(indent=2) | indent(4, true) }}
-{% endif %}
+{{ _rke2_cni_values | to_nice_yaml(indent=2) | indent(4, true) }}

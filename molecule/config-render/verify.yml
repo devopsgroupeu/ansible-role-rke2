@@ -208,6 +208,15 @@
              | map(attribute='valueFrom') | first).fieldRef.fieldPath == 'spec.nodeName'
         fail_msg: "kube-vip DaemonSet image is not v1.3.2 or vip_nodename is not set from spec.nodeName"
 
+    - name: Assert kube-vip uses the interface that holds rke2_node_ip
+      vars:
+        _iface: >-
+          {{ kubevip_ds.spec.template.spec.containers[0].env | selectattr('name', 'equalto', 'vip_interface')
+             | map(attribute='value') | first }}
+      ansible.builtin.assert:
+        that: _iface == 'priv0'
+        fail_msg: "kube-vip vip_interface is {{ _iface }}, expected priv0 (holds rke2_node_ip)"
+
     - name: Assert kube-vip DaemonSet sets port and vip_subnet
       ansible.builtin.assert:
         that:
@@ -297,6 +306,29 @@
         fail_msg: "audit policy file not deployed/referenced correctly"
 
     # --- E3: data_dir parametrisation ---
+    - name: Stat the Pod Security admission config
+      ansible.builtin.stat:
+        path: /etc/rancher/rke2/pod-security-admission-config.yaml
+      register: pss_stat
+
+    - name: Read the Pod Security admission config
+      ansible.builtin.slurp:
+        src: /etc/rancher/rke2/pod-security-admission-config.yaml
+      register: pss_raw
+
+    - name: Assert the Pod Security admission config is 0600 and referenced
+      vars:
+        _pss: "{{ pss_raw.content | b64decode | from_yaml }}"
+      ansible.builtin.assert:
+        that:
+          - pss_stat.stat.mode == '0600'
+          - server_config_parsed['pod-security-admission-config-file'] == '/etc/rancher/rke2/pod-security-admission-config.yaml'
+          - _pss.kind == 'AdmissionConfiguration'
+          - _pss.plugins[0].configuration.exemptions.namespaces == ['argocd', 'longhorn-system']
+        fail_msg: >-
+          mode {{ pss_stat.stat.mode }},
+          config key {{ server_config_parsed['pod-security-admission-config-file'] | default('missing') }}
+
     - name: Stat CNI manifest using rke2_data_dir path (E3)
       ansible.builtin.stat:
         path: /data/rke2/server/manifests/rke2-calico-config.yml
@@ -352,6 +384,16 @@
           - "'service' in (traefik_cfg_raw.content | b64decode)"
         fail_msg: "Traefik HelmChartConfig not rendered at rke2-traefik-config.yml (E9)"
 
+    - name: Stat Traefik HelmChartConfig manifest
+      ansible.builtin.stat:
+        path: /data/rke2/server/manifests/rke2-traefik-config.yml
+      register: traefik_cfg_stat
+
+    - name: Assert Traefik HelmChartConfig is 0600 like the other values files
+      ansible.builtin.assert:
+        that: traefik_cfg_stat.stat.mode == '0600'
+        fail_msg: "rke2-traefik-config.yml is {{ traefik_cfg_stat.stat.mode }}, expected 0600"
+
     - name: Assert traefik is selected with ingress-controller, not via disable (E9)
       ansible.builtin.assert:
         that:
@@ -399,6 +441,80 @@
           - _specs[2].repoCAConfigMap.name == 'harbor-ca'
           - "'repoCA' not in _specs[2]"
         fail_msg: "addon repoCA / repoCAConfigMap rendering is wrong: {{ _specs | to_json }}"
+
+    - name: Stat the addon and HelmChartConfig files
+      ansible.builtin.stat:
+        path: "/data/rke2/server/manifests/{{ item }}.yml"
+      loop:
+        - addon-argocd
+        - addon-oci-addon
+        - helmchartconfig-rke2-coredns
+      register: addon_file_stats
+
+    - name: Read the OCI addon manifest
+      ansible.builtin.slurp:
+        src: /data/rke2/server/manifests/addon-oci-addon.yml
+      register: addon_oci_raw
+
+    - name: Assert addon files are 0600 and the OCI addon renders as helm-controller expects
+      vars:
+        _spec: "{{ (addon_oci_raw.content | b64decode | from_yaml).spec }}"
+        _argocd_spec: "{{ (addon_argocd_raw.content | b64decode | from_yaml).spec }}"
+        _expected_values_secrets:
+          - name: repo-secret
+            keys:
+              - values.yaml
+          - name: optional-values
+            keys:
+              - extra.yaml
+            ignoreUpdates: true
+      ansible.builtin.assert:
+        that:
+          - addon_file_stats.results | map(attribute='stat.mode') | unique == ['0600']
+          - _spec.chart == 'oci://registry.example.com/charts/oci-addon'
+          - "'repo' not in _spec"
+          - _spec.version == '1.2.3'
+          - _spec.timeout == '15m'
+          - _spec.valuesSecrets == _expected_values_secrets
+          - _argocd_spec.repo == 'https://argoproj.github.io/argo-helm'
+          - "'timeout' not in _argocd_spec"
+          - "'valuesSecrets' not in _argocd_spec"
+        fail_msg: >-
+          modes {{ addon_file_stats.results | map(attribute='stat.mode') | list }},
+          OCI addon spec {{ _spec | to_json }}
+
+    # --- rke2_manifests: raw manifests, 0600 ---
+    - name: Stat the raw manifests
+      ansible.builtin.stat:
+        path: "/data/rke2/server/manifests/manifest-{{ item }}.yml"
+      loop: &raw_manifests
+        - repo-secret
+        - auth-delegator
+        - object-store
+      register: raw_manifest_stats
+
+    - name: Read the raw manifests
+      ansible.builtin.slurp:
+        src: "/data/rke2/server/manifests/manifest-{{ item }}.yml"
+      loop: *raw_manifests
+      register: raw_manifest_raw
+
+    - name: Assert raw manifests are 0600 and keep every document
+      vars:
+        _docs: "{{ raw_manifest_raw.results | map(attribute='content') | map('b64decode') | map('from_yaml_all') | map('list') | list }}"
+      ansible.builtin.assert:
+        that:
+          - raw_manifest_stats.results | map(attribute='stat.mode') | unique == ['0600']
+          - _docs[0] | map(attribute='kind') | list == ['Secret', 'ConfigMap']
+          - _docs[0][0].stringData.key == 'manifest-secret-value'
+          - _docs[1] | length == 1
+          - _docs[1][0].kind == 'ClusterRoleBinding'
+          - _docs[1][0].roleRef.name == 'system:auth-delegator'
+          - _docs[2] | map(attribute='kind') | list == ['Service', 'EndpointSlice']
+          - _docs[2][1].endpoints[0].addresses == ['192.168.10.21']
+        fail_msg: >-
+          raw manifests: modes {{ raw_manifest_stats.results | map(attribute='stat.mode') | list }},
+          kinds {{ _docs | map('map', attribute='kind') | map('list') | list }}
 
     # --- E12: rke2_helmchartconfigs ---
     - name: Read HelmChartConfig override manifest for rke2-coredns (E12)
@@ -514,6 +630,7 @@
   gather_facts: false
   vars_files:
     - ../../defaults/main.yml
+    - ../../vars/main.yml
   tasks:
     - name: Render the server config for each ingress choice
       ansible.builtin.template:
@@ -608,3 +725,106 @@
       loop: "{{ no_kube_proxy_renders.results }}"
       loop_control:
         label: "{{ item.item }}"
+
+# prepare.yml runs a mock NetworkManager and enables nm-cloud-setup, as on EL9.
+# Expected content from the RKE2 docs, known issues, NetworkManager.
+- name: Verify the NetworkManager prerequisites
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Stat the NetworkManager drop-in
+      ansible.builtin.stat:
+        path: /etc/NetworkManager/conf.d/rke2-canal.conf
+      register: nm_dropin_stat
+
+    - name: Read the NetworkManager drop-in
+      ansible.builtin.slurp:
+        src: /etc/NetworkManager/conf.d/rke2-canal.conf
+      register: nm_dropin_raw
+
+    - name: Assert NetworkManager leaves the CNI interfaces alone
+      ansible.builtin.assert:
+        that:
+          - nm_dropin_stat.stat.mode == '0644'
+          - (nm_dropin_raw.content | b64decode).splitlines() == _expected
+        fail_msg: "rke2-canal.conf: {{ nm_dropin_raw.content | b64decode }}"
+      vars:
+        _expected:
+          - "[keyfile]"
+          - >-
+            unmanaged-devices=interface-name:flannel*;interface-name:cali*;interface-name:tunl*;interface-name:vxlan.calico;interface-name:vxlan-v6.calico;interface-name:wireguard.cali;interface-name:wg-v6.cali
+
+    - name: Read the NetworkManager reload log
+      ansible.builtin.slurp:
+        src: /run/nm-reload.log
+      register: nm_reload_log
+
+    - name: Assert NetworkManager reloaded once, before rke2-server started
+      ansible.builtin.assert:
+        that: (nm_reload_log.content | b64decode).splitlines() == ['inactive']
+        fail_msg: "rke2-server state at each reload: {{ nm_reload_log.content | b64decode }}"
+
+    - name: Read the nm-cloud-setup unit states
+      ansible.builtin.command:
+        argv: [systemctl, is-enabled, nm-cloud-setup.service, nm-cloud-setup.timer]
+      register: nm_cloud_setup_enabled
+      changed_when: false
+      failed_when: false
+
+    - name: Assert nm-cloud-setup and its timer are disabled
+      ansible.builtin.assert:
+        that: nm_cloud_setup_enabled.stdout_lines == ['disabled', 'disabled']
+        fail_msg: "nm-cloud-setup.service, .timer: {{ nm_cloud_setup_enabled.stdout_lines }}"
+
+# Both rke2_selinux settings (RKE2 docs, security/selinux): on renders
+# selinux: true for RKE2 and containerd on RHEL-family nodes only, as Ubuntu
+# and Debian have no SELinux; off (the converge) sets SELinux to permissive on
+# RHEL-family nodes.
+- name: Verify both rke2_selinux settings
+  hosts: server_nodes
+  gather_facts: true
+  vars_files:
+    - ../../defaults/main.yml
+    - ../../vars/main.yml
+  tasks:
+    - name: Render the server and agent configs with rke2_selinux on and off
+      ansible.builtin.template:
+        src: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/templates/{{ item.0 }}-config.yml.j2"
+        dest: "/tmp/rke2-selinux-{{ item.1 }}-{{ item.0 }}.yaml"
+        mode: "0600"
+      vars:
+        rke2_selinux: "{{ item.1 }}"
+        _rke2_cluster_token: "mock-token"
+        _rke2_agent_join_token: ""
+      loop: &selinux_cases "{{ ['server', 'agent'] | product([true, false]) | list }}"
+
+    - name: Read the configs rendered with rke2_selinux on and off
+      ansible.builtin.slurp:
+        src: "/tmp/rke2-selinux-{{ item.1 }}-{{ item.0 }}.yaml"
+      loop: *selinux_cases
+      register: selinux_renders
+
+    - name: Assert selinux is rendered only when on, on RHEL-family nodes
+      vars:
+        _cfg: "{{ item.content | b64decode | from_yaml }}"
+        _expected: "{{ item.item.1 and ansible_facts['os_family'] == 'RedHat' }}"
+      ansible.builtin.assert:
+        that: (_cfg.get('selinux', false) == true) == _expected
+        fail_msg: >-
+          {{ item.item.0 }} config with rke2_selinux {{ item.item.1 }} on
+          {{ ansible_facts['os_family'] }} renders selinux {{ _cfg.get('selinux') }}
+      loop: "{{ selinux_renders.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Read the SELinux config file
+      ansible.builtin.slurp:
+        src: /etc/selinux/config
+      register: selinux_config
+      when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: Assert rke2_selinux off set SELinux to permissive (RHEL family)
+      ansible.builtin.assert:
+        that: "'SELINUX=permissive' in (selinux_config.content | b64decode).splitlines()"
+        fail_msg: "/etc/selinux/config: {{ selinux_config.content | b64decode }}"
+      when: ansible_facts['os_family'] == 'RedHat'

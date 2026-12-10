@@ -94,7 +94,7 @@ inventory/
 **`inventory/group_vars/all.yml`:**
 
 ```yaml
-rke2_version: "v1.36.6+rke2r2"
+rke2_version: "v1.37.3+rke2r1"
 
 rke2_vip_enabled: true
 rke2_vip_address: "10.0.0.100"
@@ -170,7 +170,7 @@ Add to your role's `meta/main.yml`:
 dependencies:
   - role: devopsgroupeu.rke2
     vars:
-      rke2_version: "v1.36.6+rke2r2"
+      rke2_version: "v1.37.3+rke2r1"
       rke2_vip_enabled: false
 ```
 
@@ -194,7 +194,7 @@ ansible-galaxy install devopsgroupeu.rke2
 
 After the role runs, the kubeconfig is available at:
 
-- **On the first server node:** `/root/.kube/config` and `/etc/rancher/rke2/rke2.yaml`
+- **On the bootstrap server:** `/root/.kube/config` and `/etc/rancher/rke2/rke2.yaml`
 - **On the controller** (when `rke2_kubeconfig_download: true`): at `rke2_kubeconfig_output_path`
 
 Update the server address if you are using a VIP:

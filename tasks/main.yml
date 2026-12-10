@@ -4,6 +4,14 @@
   tags:
     - rke2_setup
 
+- name: Install the Longhorn node prerequisites
+  ansible.builtin.import_tasks: longhorn_prereqs.yml
+  when:
+    - rke2_longhorn_prerequisites | default(false) | bool
+    - "'server_nodes' in group_names or 'agent_nodes' in group_names"
+  tags:
+    - rke2_setup
+
 - name: Apply CIS hardening prerequisites
   ansible.builtin.import_tasks: cis_prep.yml
   when: rke2_cis_profile | default('') | length > 0
@@ -31,19 +39,24 @@
 
 - name: Check the cluster bootstrap state
   # Unconditional on purpose: run_once, like the version lookup. Runs before
-  # the custom CA tasks, so a refused first server gets no fresh CA files in
-  # server/tls that would later be newer than the datastore.
+  # the custom CA tasks, so a refused bootstrap server gets no fresh CA files in
+  # server/tls that would later be newer than the datastore. Tagged with every
+  # tag whose tasks use the bootstrap server, so a tag-limited run picks the
+  # same one as a full run.
   ansible.builtin.import_tasks: bootstrap_check.yml
   tags:
     - rke2_setup
+    - rke2_certs
+    - rke2_vip
+    - rke2_addons
 
 - name: Configure custom CA certificates
   ansible.builtin.import_tasks: custom_ca_certs.yml
   when:
-    # RKE2 reads the custom CA files only when the first server initialises
+    # RKE2 reads the custom CA files only when the bootstrap server initialises
     # the cluster; joining servers receive the CA from the datastore and
     # refuse to start with newer local CA files.
-    - inventory_hostname == groups['server_nodes'][0]
+    - inventory_hostname == _rke2_bootstrap_server
     - rke2_custom_root_ca_cert | default('') | length > 0
     # A custom CA can be seeded either as a full root (cert + key) or as a root
     # cert plus an intermediate (cert + key) - e.g. an intermediate issued by
@@ -55,6 +68,21 @@
       and rke2_custom_intermediate_ca_key | default('') | length > 0)
   tags:
     - rke2_certs
+
+# Only where a consumer needs it: kube-vip or keepalived on a server without
+# rke2_vip_interface, or canal without flannel.iface on any node.
+- name: Find the network interface that holds the node IP
+  ansible.builtin.import_tasks: node_interface.yml
+  when:
+    - "'server_nodes' in group_names or 'agent_nodes' in group_names"
+    - _rke2_node_ip | length > 0
+    - >-
+      (rke2_vip_enabled | default(false) | bool and 'server_nodes' in group_names
+       and rke2_vip_interface | default('') | length == 0)
+      or (rke2_cni == 'canal' and rke2_cni_configs['canal']['flannel']['iface'] | default('') | length == 0)
+  tags:
+    - rke2_setup
+    - rke2_vip
 
 - name: Configure VIP
   ansible.builtin.import_tasks: vip.yml
@@ -111,10 +139,13 @@
   tags:
     - rke2_certs
 
-- name: Deploy Helm addons
+- name: Deploy raw manifests and Helm addons
   ansible.builtin.import_tasks: addons.yml
   when:
-    - rke2_addons | default([]) | length > 0 or rke2_helmchartconfigs | default([]) | length > 0
-    - inventory_hostname == groups['server_nodes'][0]
+    - >-
+      rke2_manifests | default([]) | length > 0
+      or rke2_addons | default([]) | length > 0
+      or rke2_helmchartconfigs | default([]) | length > 0
+    - inventory_hostname == _rke2_bootstrap_server
   tags:
     - rke2_addons

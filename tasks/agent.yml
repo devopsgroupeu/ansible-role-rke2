@@ -76,13 +76,13 @@
     mode: "0755"
 
 # rke2_agent_token may be scoped to server_nodes only (e.g. group_vars); the
-# first server's host vars still carry it, so agents never fall back to the
+# bootstrap server's host vars still carry it, so agents never fall back to the
 # full server token by accident.
 - name: Resolve the agent token
   ansible.builtin.set_fact:
     _rke2_agent_join_token: >-
       {{ rke2_agent_token if rke2_agent_token | default('') | length > 0
-         else hostvars[groups['server_nodes'][0]]['rke2_agent_token'] | default('') }}
+         else hostvars[_rke2_bootstrap_server]['rke2_agent_token'] | default('') }}
   no_log: true
 
 - name: Resolve the cluster join token (no agent token)
@@ -113,8 +113,8 @@
     - rke2_vip_enabled | default(false) | bool
     - rke2_vip_address | default('') | length > 0
     - rke2_agent_server_address | default('') | length == 0
-    # Check mode does not start a first server that is not installed yet.
-    - not (ansible_check_mode and hostvars[groups['server_nodes'][0]]['_rke2_install_needed'] | default(false) | bool)
+    # Check mode does not start a bootstrap server that is not installed yet.
+    - not (ansible_check_mode and hostvars[_rke2_bootstrap_server]['_rke2_install_needed'] | default(false) | bool)
 
 - name: Enable and start RKE2 agent service
   ansible.builtin.systemd_service:

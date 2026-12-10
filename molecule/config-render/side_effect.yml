@@ -100,14 +100,14 @@
             name: ansible-role-rke2
             tasks_from: version.yml
           vars:
-            rke2_version: v1.37.2+rke2r1
+            rke2_version: v1.37.3+rke2r1
 
         - name: Include the server tasks
           ansible.builtin.include_role:
             name: ansible-role-rke2
             tasks_from: server.yml
           vars:
-            rke2_version: v1.37.2+rke2r1
+            rke2_version: v1.37.3+rke2r1
             rke2_ingress_controller: ingress-nginx
 
         - name: Fail when the guard did not fire
@@ -141,6 +141,88 @@
           ansible.builtin.assert:
             that: ansible_failed_result.msg is search('rke2_extra_config sets profile,')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
+- name: Reject the Pod Security config file in rke2_extra_config
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Run the setup tasks with pod-security-admission-config-file in rke2_extra_config
+      block:
+        - name: Include the setup tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: setup.yml
+          vars:
+            rke2_extra_config:
+              pod-security-admission-config-file: /etc/rancher/rke2/pss.yaml
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: rke2_extra_config with pod-security-admission-config-file was not rejected
+      rescue:
+        - name: Assert the collision guard fired and names the key
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('rke2_extra_config sets pod-security-admission-config-file,')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
+# The per-node node-ip wins over rke2_node_ip, as in config.yaml.
+- name: Fail clearly when no interface holds the node IP
+  hosts: server_nodes
+  gather_facts: true
+  tasks:
+    - name: Run the interface detection with an address the node does not have
+      block:
+        - name: Include the node interface tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: node_interface.yml
+          vars:
+            rke2_server_nodes:
+              - {host: "{{ inventory_hostname }}", node-ip: 198.51.100.77}
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: a node-ip on no interface was not rejected
+      rescue:
+        - name: Assert the guard fired and names the address
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('198[.]51[.]100[.]77 [(]the node IP. .* is on no network interface')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
+# kube-vip ARPs for the VIP and hands out the ingress range: the VIP must be
+# an IPv4 address outside that range (CIDR or a-b form) and no node address.
+- name: Check the kube-vip VIP input
+  hosts: server_nodes
+  gather_facts: true
+  vars:
+    _cases:
+      - {name: vip inside an a-b range, vip: 10.0.0.210, range: 10.0.0.200-10.0.0.250, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: vip at the start of an a-b range, vip: 10.0.0.200, range: 10.0.0.200-10.0.0.250, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: vip inside a CIDR range, vip: 10.0.0.201, range: 10.0.0.200/29, expect: "inside rke2_kubevip_load_balancer_ip_range"}
+      - {name: malformed range, vip: 10.0.0.100, range: 10.0.0.200-10.0.0, expect: "must be an IPv4 CIDR"}
+      - {name: reversed a-b range, vip: 10.0.0.220, range: 10.0.0.250-10.0.0.200, expect: "must be an IPv4 CIDR"}
+      - {name: vip not IPv4, vip: "fd00::10", range: "", expect: "must be an IPv4 address"}
+      - {name: vip incomplete, vip: 10.0.0, range: "", expect: "must be an IPv4 address"}
+      - {name: vip is the node address, vip: 10.0.0.5, range: "", node_ip: 10.0.0.5, expect: "is a node address"}
+      - name: vip is the node-ip of another server
+        vip: 10.0.1.11
+        range: ""
+        server_nodes: [{host: other-server, node-ip: 10.0.1.11}]
+        expect: "is a node address"
+      - {name: valid a-b range, vip: 10.0.0.100, range: 10.0.0.200-10.0.0.250, node_ip: 10.0.0.5}
+      - {name: valid CIDR range, vip: 10.0.0.100, range: 10.0.0.200/29}
+  tasks:
+    - name: Run every VIP case
+      ansible.builtin.include_tasks: tasks/vip_case.yml
+      loop: "{{ _cases }}"
+      loop_control:
+        loop_var: _case
+        label: "{{ _case.name }}"
+
+    - name: Remove the VIP test files
+      ansible.builtin.file:
+        path: /tmp/rke2-vip
+        state: absent
 
 # RKE2 reads registries.yaml only at start: a change and a removal must each
 # restart rke2-server. The last step writes the file again for verify.yml,
@@ -339,3 +421,319 @@
 
 - name: Converge with certificate rotation enabled again
   ansible.builtin.import_playbook: converge.yml
+
+# Manifests and addon files can carry secrets: neither a run with --diff nor
+# a check-mode run that changes them may print their content. secret_leak.yml
+# runs as its own ansible-playbook so its whole output can be searched.
+- name: Keep manifest and addon content out of the output
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _leak_run:
+      - "{{ ansible_playbook_python }}"
+      - -m
+      - ansible.cli.playbook
+      - -i
+      - "{{ lookup('ansible.builtin.env', 'MOLECULE_INVENTORY_FILE') }}"
+      - "{{ playbook_dir }}/secret_leak.yml"
+      - --diff
+      - -vvv
+  tasks:
+    - name: Write the files with --diff
+      ansible.builtin.command:
+        argv: "{{ _leak_run + ['-e', 'canary_manifest=leak-manifest-1 canary_set=leak-set-1 canary_values=leak-values-1 canary_hcc=leak-hcc-1'] }}"
+      register: _leak_write
+      changed_when: true
+      failed_when: false
+
+    - name: Change the files in check mode with --diff
+      ansible.builtin.command:
+        argv: "{{ _leak_run + ['--check', '-e', 'canary_manifest=leak-manifest-2 canary_set=leak-set-2 canary_values=leak-values-2 canary_hcc=leak-hcc-2'] }}"
+      register: _leak_check
+      changed_when: true
+      failed_when: false
+
+    - name: Assert both runs changed the files and printed no canary
+      vars:
+        _out: "{{ _leak_write.stdout }}\n{{ _leak_check.stdout }}"
+        _leaks: "{{ _out | regex_findall('leak-[a-z]+-[0-9]') | unique }}"
+      ansible.builtin.assert:
+        that:
+          - _leak_write.rc == 0
+          - _leak_check.rc == 0
+          - _leak_write.stdout is search('changed=[1-9]')
+          - _leak_check.stdout is search('changed=[1-9]')
+          - _leaks | length == 0
+        fail_msg: >-
+          rc {{ _leak_write.rc }}/{{ _leak_check.rc }}, secret content in the
+          output: {{ _leaks }}; output tail: {{ _out[-3000:] }}
+
+    - name: Remove the leak test files
+      ansible.builtin.file:
+        path: /tmp/rke2-leak
+        state: absent
+      delegate_to: "{{ groups['server_nodes'][0] }}"
+
+# Incomplete addon and manifest input fails before anything is written, and
+# the message names the entries but never their content. state: absent
+# removes a raw manifest file.
+- name: Check addon and manifest input
+  hosts: server_nodes
+  gather_facts: false
+  vars:
+    _secret: &canary
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: input
+      stringData:
+        token: input-canary
+    _cases:
+      - name: addon without repo
+        addons:
+          - {name: no-repo, enabled: true, chart: argo-cd, version: "1.0.0", set: {password: input-canary}}
+          - {name: disabled-no-repo, enabled: false, version: "1.0.0"}
+        expect: "chart URL [(]no-repo[)]"
+      - name: addon with a number as timeout
+        addons:
+          - {name: int-timeout, enabled: true, repo: "https://charts.example.com", version: "1.0.0", timeout: 600}
+          - {name: unitless-timeout, enabled: true, repo: "https://charts.example.com", version: "1.0.0", timeout: "600"}
+        expect: "[(]int-timeout unitless-timeout[)]"
+      - name: manifest without content
+        manifests:
+          - {name: empty}
+          - {name: gone, state: absent}
+        expect: "Missing content: empty[.]"
+      - name: duplicate manifest names
+        manifests:
+          - {name: dup, content: *canary}
+          - {name: dup, content: *canary}
+          - {name: other, content: *canary}
+        expect: "Duplicate names: dup[.]"
+      - name: manifest content that is no document
+        manifests:
+          - {name: strings, content: ["apiVersion: v1\nkind: Secret\nstringData: {token: input-canary}"]}
+          - {name: empty-list, content: []}
+          - {name: kept, content: *canary}
+        expect: "Bad content: strings, empty-list[.]"
+      - name: unknown manifest state
+        manifests:
+          - {name: odd, state: removed, content: *canary}
+        expect: "Bad state: odd[.]"
+      - name: valid input
+        manifests:
+          - {name: kept, content: *canary}
+          - {name: stale, state: absent}
+        addons:
+          - {name: oci, enabled: true, chart: "oci://registry.example.com/charts/oci", version: "1.0.0", timeout: 1h30m}
+          - {name: url, enabled: true, chart: "https://charts.example.com/url-1.0.0.tgz", version: "1.0.0", timeout: 90s}
+  tasks:
+    - name: Create the input test manifests directory
+      ansible.builtin.file:
+        path: /tmp/rke2-input/server/manifests
+        state: directory
+        mode: "0750"
+
+    - name: Write a stale raw manifest for state absent to remove
+      ansible.builtin.copy:
+        dest: /tmp/rke2-input/server/manifests/manifest-stale.yml
+        content: "# stale\n"
+        mode: "0600"
+
+    - name: Run every input case
+      ansible.builtin.include_tasks: tasks/addon_input_case.yml
+      loop: "{{ _cases }}"
+      loop_control:
+        loop_var: _case
+        label: "{{ _case.name }}"
+
+    - name: List the files the cases left
+      ansible.builtin.find:
+        paths: /tmp/rke2-input/server/manifests
+      register: _input_files
+
+    - name: Assert only the valid case wrote files and the stale one is gone
+      vars:
+        _names: "{{ _input_files.files | map(attribute='path') | map('basename') | sort }}"
+      ansible.builtin.assert:
+        that: _names == ['addon-oci.yml', 'addon-url.yml', 'manifest-kept.yml']
+        fail_msg: "files left: {{ _names }}"
+
+    - name: Read the chart URL addon
+      ansible.builtin.slurp:
+        src: /tmp/rke2-input/server/manifests/addon-url.yml
+      register: _url_addon
+
+    - name: Assert the chart URL addon has no repo and keeps its timeout
+      vars:
+        _spec: "{{ (_url_addon.content | b64decode | from_yaml).spec }}"
+      ansible.builtin.assert:
+        that:
+          - "'repo' not in _spec"
+          - _spec.timeout == '90s'
+        fail_msg: "{{ _spec | to_json }}"
+
+    - name: Remove the input test files
+      ansible.builtin.file:
+        path: /tmp/rke2-input
+        state: absent
+
+# Longhorn prerequisites: converge.yml leaves them off, so nothing of them may
+# be on the node; turned on they install the iSCSI and NFS clients, load
+# iscsi_tcp at boot and enable and start iscsid. The container kernel has no
+# iSCSI support, so a stand-in replaces the iscsid daemon; real hosts prove
+# the daemon itself.
+- name: Check the Longhorn prerequisites are absent while off
+  hosts: server_nodes
+  gather_facts: true
+  vars: &longhorn_vars
+    _longhorn_packages:
+      Debian: [open-iscsi, nfs-common]
+      RedHat: [iscsi-initiator-utils, nfs-utils]
+  tasks:
+    - name: Collect package facts
+      ansible.builtin.package_facts:
+
+    - name: Stat the iscsi_tcp modules-load file
+      ansible.builtin.stat:
+        path: /etc/modules-load.d/longhorn.conf
+      register: _longhorn_modules_off
+
+    - name: Stat the multipath drop-in
+      ansible.builtin.stat:
+        path: /etc/multipath/conf.d/longhorn.conf
+      register: _longhorn_multipath_off
+
+    - name: Assert no Longhorn prerequisite is installed
+      ansible.builtin.assert:
+        that:
+          - _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list | length == 0
+          - not _longhorn_modules_off.stat.exists
+          - not _longhorn_multipath_off.stat.exists
+        fail_msg: >-
+          installed although off:
+          {{ _longhorn_packages[ansible_facts['os_family']] | select('in', ansible_facts.packages) | list }}
+
+    # Like the mock rke2 binary: the real iscsid exits without kernel iSCSI
+    # support, and the EL unit then fails to start.
+    - name: Create the iscsid drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/iscsid.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Stand in for iscsid, which cannot run in a container
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/iscsid.service.d/molecule.conf
+        mode: "0644"
+        content: |
+          [Service]
+          Type=oneshot
+          RemainAfterExit=yes
+          ExecStartPre=
+          ExecStart=
+          ExecStart=/bin/true
+          ExecStop=
+
+# A check-mode run (a plan) must not fail on a node that lacks them yet.
+# ansible_check_mode follows --check only, so this runs as its own playbook.
+- name: Plan the Longhorn prerequisites on a node without them
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Run longhorn_plan.yml with --check
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -m
+          - ansible.cli.playbook
+          - -i
+          - "{{ lookup('ansible.builtin.env', 'MOLECULE_INVENTORY_FILE') }}"
+          - "{{ playbook_dir }}/longhorn_plan.yml"
+          - --check
+      register: _longhorn_plan
+      changed_when: false
+      failed_when: false
+
+    - name: Assert the plan succeeded
+      ansible.builtin.assert:
+        that: _longhorn_plan.rc == 0
+        fail_msg: "{{ _longhorn_plan.stdout[-3000:] }}"
+
+# Canal without a flannel interface gets the one that holds rke2_node_ip.
+- name: Converge with canal
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    rke2_cni: canal
+    rke2_cni_configs: {}
+
+- name: Check canal uses the interface that holds rke2_node_ip
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Read the canal HelmChartConfig
+      ansible.builtin.slurp:
+        src: /data/rke2/server/manifests/rke2-canal-config.yml
+      register: _canal_raw
+
+    - name: Assert flannel uses priv0
+      vars:
+        _values: "{{ (_canal_raw.content | b64decode | from_yaml).spec.valuesContent | from_yaml }}"
+      ansible.builtin.assert:
+        that: _values.flannel.iface == 'priv0'
+        fail_msg: "canal values: {{ _values | to_json }}"
+
+- name: Converge with the Longhorn prerequisites on
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    rke2_longhorn_prerequisites: true
+
+- name: Check the Longhorn prerequisites
+  hosts: server_nodes
+  gather_facts: true
+  vars: *longhorn_vars
+  tasks:
+    - name: Collect package facts
+      ansible.builtin.package_facts:
+
+    - name: Read the iscsi_tcp modules-load file
+      ansible.builtin.slurp:
+        src: /etc/modules-load.d/longhorn.conf
+      register: _longhorn_modules
+
+    - name: Read whether iscsid is enabled
+      ansible.builtin.command: systemctl is-enabled iscsid.service # noqa: command-instead-of-module
+      register: _iscsid_enabled
+      changed_when: false
+      failed_when: false
+
+    - name: Read whether iscsid is active
+      ansible.builtin.command: systemctl is-active iscsid.service # noqa: command-instead-of-module
+      register: _iscsid_active
+      changed_when: false
+      failed_when: false
+
+    - name: Read the iSCSI initiator name
+      ansible.builtin.slurp:
+        src: /etc/iscsi/initiatorname.iscsi
+      register: _initiator_name
+
+    - name: Read the multipath drop-in
+      ansible.builtin.slurp:
+        src: /etc/multipath/conf.d/longhorn.conf
+      register: _longhorn_multipath
+
+    - name: Assert the Longhorn prerequisites are installed and enabled
+      ansible.builtin.assert:
+        that:
+          - "'blacklist {' in (_longhorn_multipath.content | b64decode)"
+          - "'devnode \"^sd[a-z0-9]+\"' in (_longhorn_multipath.content | b64decode)"
+          - _longhorn_packages[ansible_facts['os_family']] | reject('in', ansible_facts.packages) | list | length == 0
+          - (_longhorn_modules.content | b64decode) is search('(?m)^iscsi_tcp$')
+          - _iscsid_enabled.stdout == 'enabled'
+          - _iscsid_active.stdout == 'active'
+          - (_initiator_name.content | b64decode) is search('(?m)^InitiatorName=iqn[.]')
+        fail_msg: >-
+          missing packages
+          {{ _longhorn_packages[ansible_facts['os_family']] | reject('in', ansible_facts.packages) | list }},
+          iscsid {{ _iscsid_enabled.stdout }}/{{ _iscsid_active.stdout }}

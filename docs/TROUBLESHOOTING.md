@@ -9,6 +9,7 @@ Common issues and how to resolve them.
 - [Quick diagnosis flowchart](#quick-diagnosis-flowchart)
 - [Service fails to start](#service-fails-to-start)
 - [Additional server nodes fail to join](#additional-server-nodes-fail-to-join)
+- [Rejoin a rebuilt server](#rejoin-a-rebuilt-server)
 - [Agent nodes fail to join](#agent-nodes-fail-to-join)
 - [kube-vip VIP not reachable](#kube-vip-vip-not-reachable)
 - [kubectl cannot connect to API server](#kubectl-cannot-connect-to-api-server)
@@ -27,20 +28,20 @@ flowchart TD
 
     start --> q1{Is it a\nserver or agent?}
 
-    q1 -->|server2 / server3| q2{Can reach server1\non port 9345?}
+    q1 -->|joining server| q2{Can reach the bootstrap\nserver on port 9345?}
     q1 -->|agent| q3{Can reach server / VIP\non port 9345?}
 
     q2 -->|No| fix1["Open firewall port 9345\nbetween server nodes"]
-    q2 -->|Yes| q4{Token matches\nserver1 node-token?}
+    q2 -->|Yes| q4{Token matches the bootstrap\nserver node-token?}
 
     q4 -->|No| fix2["Re-run playbook\nto resync token"]
-    q4 -->|Yes| q5{server1 fully\nstarted?}
+    q4 -->|Yes| q5{bootstrap server\nfully started?}
 
-    q5 -->|No| fix3["journalctl -u rke2-server -f\non server1 - wait or fix"]
-    q5 -->|Yes| fix4["Check config.yaml server URL\nverify ansible_host is correct"]
+    q5 -->|No| fix3["journalctl -u rke2-server -f\non the bootstrap server - wait or fix"]
+    q5 -->|Yes| fix4["Check config.yaml server URL\nverify rke2_node_ip / ansible_host\nor rke2_server_join_address"]
 
     q3 -->|No| fix5["Check rke2_vip_address and\nrke2_vip_interface are correct\nCheck firewall port 9345"]
-    q3 -->|Yes| q6{Token matches\nserver1 node-token?}
+    q3 -->|Yes| q6{Token matches the bootstrap\nserver node-token?}
 
     q6 -->|No| fix6["Re-run playbook\nto resync token on agent"]
     q6 -->|Yes| fix7["journalctl -u rke2-agent -f\ncheck for x509 or timeout errors"]
@@ -86,15 +87,81 @@ cat /var/lib/rancher/rke2/server/node-token
 # On the FAILING node - check the config
 cat /etc/rancher/rke2/config.yaml
 
-# Verify the first server is reachable on port 9345 (cluster join port)
-curl -k https://<first-server-ip>:9345/ping
+# Verify the bootstrap server is reachable on port 9345 (cluster join port):
+# the server: URL in config.yaml, by default the bootstrap server's node IP
+curl -k https://<bootstrap-server-node-ip>:9345/ping
 ```
 
 **Common causes:**
 
-- `server` URL in config points to wrong IP - verify `ansible_host` is set correctly in inventory
-- Token mismatch - the token in `config.yaml` on additional nodes must match `node-token` on first server
+- `server` URL in config points to wrong IP - nodes join at
+  `rke2_server_join_address` when set, else at the bootstrap server's node IP
+  (`node-ip` of its `rke2_server_nodes` entry, else `rke2_node_ip`), else its
+  `ansible_host`; verify the one that applies
+- Token mismatch - the token in `config.yaml` on additional nodes must match `node-token` on bootstrap server
 - Firewall blocking port 9345 - ensure this port is open between server nodes
+
+---
+
+## Rejoin a rebuilt server
+
+**Symptom:** a server was rebuilt (new disk or VM, same node name) and the
+role run fails on it: `Enable and start RKE2 server (additional nodes)`
+reports `Job for rke2-server.service failed`, or the restart handler reports
+`node <node> did not become Ready after the restart`. `rke2-server` on the
+rebuilt server keeps restarting, and its journal shows
+`etcd cluster join failed: duplicate node name found, please use a unique name for this node`.
+The cluster lists the old node as NotReady.
+
+The role picks a server that holds etcd data as bootstrap server, so the
+rebuilt server joins the running cluster. The cluster still knows the old
+node, though, and its old etcd member blocks the join: RKE2 refuses a new
+member whose node name an existing member already has. The old node password
+secret (`<node>.node-password.rke2` in `kube-system`) does not block a
+server: RKE2 only logs a `NodePasswordValidationFailed` warning event
+(`hash does not match`) and keeps the stale secret. Remove the old node
+first, from a healthy server:
+
+```bash
+export KUBECONFIG=/etc/rancher/rke2/rke2.yaml PATH=$PATH:/var/lib/rancher/rke2/bin
+
+# 1. Delete the old node. RKE2 then deletes its node password secret and
+#    removes its etcd member, within seconds.
+kubectl delete node <node>
+
+# 2. Check the node password secret is gone ("NotFound"); delete it if not.
+kubectl -n kube-system get secret <node>.node-password.rke2
+kubectl -n kube-system delete secret <node>.node-password.rke2
+
+# 3. Check the old etcd member is gone (etcdctl in the etcd pod of this
+#    server, etcd-<node name of this server>).
+kubectl -n kube-system exec etcd-<healthy-server> -- etcdctl \
+  --cacert /var/lib/rancher/rke2/server/tls/etcd/server-ca.crt \
+  --cert /var/lib/rancher/rke2/server/tls/etcd/server-client.crt \
+  --key /var/lib/rancher/rke2/server/tls/etcd/server-client.key \
+  member list
+# If the old node is still listed, run the same command with
+# "member remove <id>" (the ID in the first column) instead of "member list".
+```
+
+Then run the role again. Once the old member is gone, a rebuilt server
+whose `rke2-server` kept restarting joins by itself; the role run still
+finishes its setup. A failed join leaves an empty `server/db/etcd` on the
+rebuilt server; the role does not count it as etcd data (only
+`server/db/etcd/member/wal`), so the rebuilt server does not become the
+bootstrap server.
+
+When the rebuilt server was the bootstrap server (the first server in
+`server_nodes` that holds data), the run that rejoins it picks another
+server, which loses its `server:` key and restarts once; the rebuilt server
+starts and restarts once. The next run moves the bootstrap server back to the
+rebuilt server, which restarts those two servers once more, one at a time
+(see the README, "bootstrap server"). Set `rke2_bootstrap_server` to a server
+that was not rebuilt to keep it in place.
+
+The paths assume the default `rke2_data_dir` (`/var/lib/rancher/rke2`).
+Remove one server at a time: a three-server cluster keeps its etcd quorum
+with one server missing, not with two.
 
 ---
 
@@ -112,7 +179,7 @@ cat /etc/rancher/rke2/config.yaml
 
 - Port 9345 blocked between agent and server nodes
 - Wrong VIP address in `server` URL - if using VIP, ensure it is reachable from agents
-- Token mismatch - token must match the first server's `node-token`
+- Token mismatch - token must match the bootstrap server's `node-token`
 
 ---
 

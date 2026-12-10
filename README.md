@@ -45,8 +45,9 @@ Ansible role for installing and configuring [RKE2](https://docs.rke2.io/) - Ranc
 
 - ansible-core >= 2.19 on the controller, which needs Python >= 3.11 (2.19),
   >= 3.12 (2.20, 2.21) or >= 3.13 (2.22)
-- The `netaddr` Python library on the controller when
-  `rke2_kubevip_load_balancer_ip_range` is a CIDR (`pip install netaddr`)
+- The `netaddr` Python library on the controller when `rke2_vip_enabled` is
+  true (`pip install netaddr`): the role checks the VIP and the LoadBalancer
+  IP range with `ansible.utils`
 - Target nodes: Ubuntu 22.04 / 24.04, Debian 12 / 13, Rocky Linux 9
 - `become: true` (root access required)
 - For HA: odd number of server nodes (3 recommended), reachable by each other on ports 9345 (join) and 6443 (API)
@@ -97,7 +98,7 @@ all:
   hosts: all
   become: true
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
     rke2_tls_san:
       - "10.0.0.10"
   roles:
@@ -134,7 +135,7 @@ all:
   hosts: all
   become: true
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
   roles:
     - role: devopsgroupeu.rke2
 ```
@@ -169,7 +170,7 @@ all:
   hosts: all
   become: true
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
     rke2_vip_enabled: true
     rke2_vip_address: "10.0.0.100"
     rke2_vip_interface: "eth0"
@@ -224,9 +225,9 @@ keepalived deploys two health check scripts on each server node:
   on port 9345
 
 A failing check puts that node's VRRP instance into FAULT and releases the VIP;
-another healthy server takes it over. While the first server bootstraps, no
+another healthy server takes it over. While the bootstrap server starts, no
 node holds the VIP until its API server is ready (agents already wait for
-`VIP:9345`, and servers join through the first server's address).
+`VIP:9345`, and servers join through the bootstrap server's address).
 
 ---
 
@@ -236,10 +237,36 @@ The role uses two inventory groups:
 
 | Group | Purpose |
 |-------|---------|
-| `server_nodes` | RKE2 control plane nodes (etcd + API server). First host in group bootstraps the cluster. |
+| `server_nodes` | RKE2 control plane nodes (etcd + API server). One of them, the bootstrap server, initialises the cluster. |
 | `agent_nodes` | RKE2 worker nodes. Optional - omit for control-plane-only clusters. |
 
-The **first host** in `server_nodes` is the bootstrap node. All other server nodes and agents join through it.
+The **bootstrap server** initialises the cluster; all other servers and agents
+join through it, at its node IP (`node-ip` of its `rke2_server_nodes` entry,
+else `rke2_node_ip`; first address, IPv6 in brackets), else its
+`ansible_host`, unless `rke2_server_join_address` is set. The role picks it
+once per playbook run (the same one for every `serial` batch and play), so the
+order of `server_nodes` does not matter:
+
+1. `rke2_bootstrap_server`, when set;
+2. else the first server in `server_nodes` that already holds etcd data
+   (`<rke2_data_dir>/server/db/etcd/member/wal`, RKE2's own test; the empty
+   `server/db/etcd` a failed join leaves behind does not count), so a rebuilt
+   or reordered server joins the running cluster;
+3. else, on a new cluster, the first server in `server_nodes`.
+
+The role refuses to go on when the bootstrap server has no etcd data while
+another server holds data (only with `rke2_bootstrap_server` set), or when no
+reachable server holds etcd data but a server could not be checked
+(unreachable): that server may run the cluster, and the bootstrap server
+would initialise a second, independent one.
+
+After a server is rebuilt, the bootstrap server moves to a server that holds
+data, and on the next run it moves back to the first server (which holds data
+again). Each move changes the `server:` key, so the servers (and agents
+without a VIP or join address) restart one at a time once. Set
+`rke2_bootstrap_server` to pin it. A rebuilt server that keeps its node name
+needs its old node removed first: see
+[Rejoin a rebuilt server](docs/TROUBLESHOOTING.md#rejoin-a-rebuilt-server).
 
 ---
 
@@ -253,7 +280,7 @@ Run subsets with `--tags`:
 | `rke2_proxy` | `/etc/default/rke2-*` proxy env |
 | `rke2_certs` | custom CA + certificate rotation |
 | `rke2_vip` | kube-vip / keepalived VIP |
-| `rke2_addons` | HelmChart addons + HelmChartConfig overrides |
+| `rke2_addons` | Raw manifests, HelmChart addons + HelmChartConfig overrides |
 
 ---
 
@@ -265,7 +292,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `rke2_version` | `v1.36.6+rke2r2` | RKE2 version to install |
+| `rke2_version` | `v1.37.3+rke2r1` | RKE2 version to install |
 | `rke2_cluster_token` | `""` | Pre-shared cluster token. Auto-generated when empty. |
 | `rke2_agent_token` | `""` | Separate token for agent nodes (less privileged than server token) |
 | `rke2_allow_downgrade` | `false` | Allow installing a version older than currently installed |
@@ -281,8 +308,8 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `rke2_vip_enabled` | `false` | Enable VIP for HA control plane |
-| `rke2_vip_address` | `""` | The VIP IP address |
-| `rke2_vip_interface` | `eth0` | Network interface for VIP |
+| `rke2_vip_address` | `""` | The VIP: a free IPv4 address, no node address (`ansible_host`, `rke2_node_ip` or `node-ip` of a server or agent), outside `rke2_kubevip_load_balancer_ip_range` |
+| `rke2_vip_interface` | `""` | Network interface for the VIP. Empty = the interface that holds the node IP (`rke2_node_ip`, or `node-ip` of the node in `rke2_server_nodes`/`rke2_agent_nodes`) (the role fails when none does), else the one of the default IPv4 route. kube-vip is one DaemonSet, so the role fails when the servers end up with different interface names |
 | `rke2_vip_manager` | `kubevip` | VIP manager: `kubevip` or `keepalived` |
 | `rke2_kubevip_version` | `v1.3.2` | kube-vip image tag. Since v1.3.0 shared service VIPs are restricted to Services in the same lease |
 | `rke2_kubevip_image_repository` | `ghcr.io/kube-vip/kube-vip` | kube-vip image repository (e.g. an internal mirror) |
@@ -292,7 +319,7 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_kubevip_cloud_provider_enabled` | `false` | Deploy kube-vip cloud provider for LoadBalancer Services |
 | `rke2_kubevip_cloud_provider_image` | `ghcr.io/kube-vip/kube-vip-cloud-provider:v0.0.13` | Cloud provider image |
 | `rke2_external_ccm_deployed` | `false` | A third-party CCM initialises nodes; allows the kube-vip cloud provider with `rke2_disable_cloud_controller: true` |
-| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool: CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`) |
+| `rke2_kubevip_load_balancer_ip_range` | `""` | IP pool: IPv4 CIDR (`192.168.0.200/29`) or range (`192.168.0.200-192.168.0.250`, first address not above the last); must not hold the VIP |
 | `rke2_keepalived_router_id` | `51` | VRRP virtual router ID (1-255, unique per subnet) |
 | `rke2_keepalived_priority_master` | `101` | VRRP priority for first server (MASTER) |
 | `rke2_keepalived_priority_backup` | `100` | VRRP priority for additional servers (BACKUP) |
@@ -303,7 +330,8 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_keepalived_failover_script_content` | `""` | Shell script body executed when this node becomes MASTER |
 | `rke2_keepalived_failover_env` | `{}` | Key/value pairs written to a protected env file (mode 0600) |
 | `rke2_agent_server_address` | `""` | Override server address in agent config (useful on cloud SDN networks) |
-| `rke2_server_join_address` | `""` | Fixed registration address for additional servers and agents (load balancer, DNS name). Joining while the first server is down needs `rke2_cluster_token` |
+| `rke2_server_join_address` | `""` | Fixed registration address for additional servers and agents (load balancer, DNS name). Joining while the bootstrap server is down needs `rke2_cluster_token`. Empty = the bootstrap server's node IP, else its `ansible_host` |
+| `rke2_bootstrap_server` | `""` | Server that initialises the cluster and that the others join. Empty = the first server holding etcd data, else the first server (see [Inventory Structure](#inventory-structure)) |
 
 ### Networking
 
@@ -313,8 +341,19 @@ All variables are defined in [`defaults/main.yml`](defaults/main.yml) with inlin
 | `rke2_cluster_cidr` | `""` | Pod network CIDR (RKE2 default: `10.42.0.0/16`) |
 | `rke2_service_cidr` | `""` | Service network CIDR (RKE2 default: `10.43.0.0/16`) |
 | `rke2_cluster_domain` | `""` | Cluster domain (default: `cluster.local`) |
-| `rke2_cni` | `default` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, `default` |
+| `rke2_cni` | `default` | CNI plugin: `canal`, `cilium`, `calico`, `flannel`, `default`. With `canal` and a node IP set, flannel uses the bootstrap server's interface that holds the node IP unless `rke2_cni_configs.canal.flannel.iface` is set (the value is cluster-wide: the role fails when a node holds its node IP on another interface name). `default` also runs canal but gets no `flannel.iface`: set `rke2_cni: canal` for it |
 | `rke2_disable_kube_proxy` | `false` | Disable kube-proxy (for Cilium kube-proxy replacement) |
+
+> **NetworkManager:** when NetworkManager runs on a node (the EL9 default),
+> the role writes `/etc/NetworkManager/conf.d/rke2-canal.conf`, so
+> NetworkManager leaves the CNI interfaces (`flannel*`, `cali*`, `tunl*`,
+> `vxlan.calico`, ...) alone, and reloads NetworkManager before RKE2 starts,
+> as the [RKE2 known issues](https://docs.rke2.io/known_issues) ask. It also
+> stops and disables `nm-cloud-setup.service` and `nm-cloud-setup.timer` when
+> they are installed. The rke2 RPM does not ship the file. Nodes without
+> NetworkManager are left alone; there is no variable to turn this off. When
+> the file first lands on a node where RKE2 already runs, reboot the node to
+> apply it.
 
 ### Proxy
 
@@ -352,7 +391,7 @@ removed.
 |----------|---------|-------------|
 | `rke2_kubeconfig_download` | `false` | Fetch kubeconfig to Ansible controller after install |
 | `rke2_kubeconfig_output_path` | `{{ playbook_dir }}/rke2.yaml` | Local path on controller to write kubeconfig |
-| `rke2_kubeconfig_server` | `""` | API server address in the downloaded kubeconfig (default: VIP, else the first server's `ansible_host`) |
+| `rke2_kubeconfig_server` | `""` | API server address in the downloaded kubeconfig (default: VIP, else the bootstrap server's `ansible_host`) |
 
 ### Certificates
 
@@ -388,17 +427,35 @@ RKE2 takes local etcd snapshots by default; set `rke2_etcd_disable_snapshots: tr
 | `rke2_etcd_s3_endpoint_ca` | `""` | Optional CA for a private S3 endpoint: a PEM bundle (written to `/etc/rancher/rke2/etcd-s3-endpoint-ca.pem`, mode 0600), a CA file path on the servers, or base64-encoded PEM |
 | `rke2_etcd_s3_skip_ssl_verify` | `false` | Skip TLS verification of the S3 endpoint (lab/self-signed only) |
 
+### Storage
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `rke2_longhorn_prerequisites` | `false` | Install the Longhorn node prerequisites on servers and agents: `open-iscsi` + `nfs-common` (Debian/Ubuntu) or `iscsi-initiator-utils` + `nfs-utils` (EL), `iscsid` enabled and started, `iscsi_tcp` loaded at boot, `multipathd` kept off `sd*` devices (Longhorn volumes) by `/etc/multipath/conf.d/longhorn.conf`. Hosts that need multipath on `sd*` disks (SAN) must leave this off. `false` touches none of it |
+
 ### Hardening
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `rke2_cis_profile` | `""` | Hardening profile for servers and agents: `cis` (kernel parameters + etcd user) or `etcd` (etcd user only) |
-| `rke2_selinux` | `false` | Enable SELinux mode for RKE2 and containerd |
+| `rke2_selinux` | `false` | Enable SELinux mode for RKE2 and containerd on RHEL-family nodes; ignored on Ubuntu and Debian |
+| `rke2_pod_security_admission_config` | `""` | Pod Security admission config (an `AdmissionConfiguration`, mapping or YAML string), e.g. namespace exemptions from the restricted standard of `rke2_cis_profile: cis`. Written to `/etc/rancher/rke2/pod-security-admission-config.yaml` (0600) on the servers and set as `pod-security-admission-config-file`; replaces RKE2's own config |
+
+> **Swap:** RKE2 runs the kubelet with `failSwapOn: false` (from K3s), so it
+> starts on a node with swap on, and pods do not use swap unless you configure
+> the kubelet's `memorySwap`. The role leaves swap alone; turn it off yourself
+> if your policy needs it.
 
 > **SELinux on EL:** with `rke2_selinux: false` (the default) the role sets
 > SELinux to permissive on RHEL-family nodes. `rke2_selinux: true` keeps the
 > host in its current SELinux mode, installs `container-selinux` and renders
-> `selinux: true` for RKE2 and containerd.
+> `selinux: true` for RKE2 and containerd. The RPM install (the get.rke2.io
+> default on EL) brings the `rke2-selinux` policy, which also carries the
+> `iscsid_t` fix Longhorn needs; with `rke2_install_method: tar` or
+> `rke2_airgapped`, install `rke2-selinux` yourself (RKE2 docs, SELinux).
+> Switching from `false` to `true` does not restore enforcing: run
+> `setenforce 1` and set `SELINUX=enforcing` in `/etc/selinux/config` yourself.
+> Ubuntu and Debian have no SELinux: there the role ignores `rke2_selinux`.
 
 > **Secrets encryption at rest:** RKE2 enables secrets encryption (aescbc) by
 > default; no role variable is needed to turn it on.
@@ -581,7 +638,10 @@ next server restarts. Before it restarts, each server checks that every
 other server in `server_nodes` answers `https://<private_ip or ansible_host>:9345/ping` and
 refuses to restart otherwise, so a server that did not come back (or was
 already down) stops the remaining server restarts instead of breaking the
-etcd quorum. Agents restart `rke2_agent_restart_throttle` at a time
+etcd quorum. It checks the servers that held etcd data (or could not be
+checked) when the batch started and the servers of the batch, so with
+`serial: 1` a server of a later batch that is not installed yet does not
+stop a new cluster or a rebuilt server. Agents restart `rke2_agent_restart_throttle` at a time
 (default `1`) and wait for the kubelet port. Set
 `rke2_handler_wait_for_ready: false` only for nodes that cannot answer these
 probes.
@@ -590,6 +650,14 @@ The handlers only serialise the restarts: a server that comes back with its
 supervisor up but stays NotReady, or an agent that fails its restart, fails
 only that host, and the remaining nodes still restart. To stop at the first
 failure, run the role with `serial: 1` as in the upgrade example below.
+
+**Upgrading the role to the bootstrap server choice:** without
+`rke2_server_join_address`, servers and agents (without a VIP or
+`rke2_agent_server_address`) now join at the bootstrap server's node IP
+instead of the first server's `ansible_host`. Where a node IP is set, the
+first run after the upgrade changes `config.yaml` on every node except the
+bootstrap server, so each of them restarts once (servers one at a time). Set
+`rke2_server_join_address` to the old address to avoid that.
 
 RKE2 upstream: "Upgrade the server nodes first, one at a time. Once all servers
 have been upgraded, you may then upgrade agent nodes." A real upgrade therefore
@@ -602,7 +670,7 @@ the second:
   become: true
   serial: 1
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
   roles:
     - devopsgroupeu.rke2
 
@@ -611,7 +679,7 @@ the second:
   become: true
   serial: 1
   vars:
-    rke2_version: v1.36.6+rke2r2
+    rke2_version: v1.37.3+rke2r1
   roles:
     - devopsgroupeu.rke2
 ```
@@ -708,14 +776,14 @@ rke2_agent_token: "{{ vault_rke2_agent_token }}"
 
 The role writes `agent-token` into the server config and uses
 `rke2_agent_token` as the `token` in the agent config. A `rke2_agent_token`
-defined only for `server_nodes` is still read from the first server's host vars
+defined only for `server_nodes` is still read from the bootstrap server's host vars
 for the agents, so agents never fall back to the server token by accident.
 
 ---
 
 ## Kubeconfig
 
-After install, kubeconfig is available on the first server at `/etc/rancher/rke2/rke2.yaml` and copied to `~/.kube/config` for the Ansible user.
+After install, kubeconfig is available on the bootstrap server at `/etc/rancher/rke2/rke2.yaml` and copied to `~/.kube/config` for the Ansible user.
 
 To also download it to the machine running Ansible:
 
@@ -727,7 +795,7 @@ vars:
 
 The role writes the file with mode 0600 and replaces `127.0.0.1` with
 `rke2_kubeconfig_server`, or with `rke2_vip_address` when the VIP is enabled,
-otherwise with the first server's `ansible_host` (or inventory name).
+otherwise with the bootstrap server's `ansible_host` (or inventory name).
 
 ---
 
@@ -758,7 +826,7 @@ Air-gapped clusters that select ingress-nginx must stage the
 
 ## Helm Addons
 
-RKE2 has a built-in [HelmChart CRD](https://docs.rke2.io/helm) that applies manifests placed in `/var/lib/rancher/rke2/server/manifests/` automatically. This role uses that mechanism to deploy optional addons on the first server node.
+RKE2 has a built-in [HelmChart CRD](https://docs.rke2.io/helm) that applies manifests placed in `/var/lib/rancher/rke2/server/manifests/` automatically. This role uses that mechanism to deploy optional addons on the bootstrap server.
 
 ```yaml
 rke2_addons:
@@ -788,17 +856,78 @@ rke2_addons:
 |-----|----------|-------------|
 | `name` | yes | Unique name - used for the manifest filename |
 | `enabled` | yes | `false` removes the manifest file. The running release is NOT uninstalled unless `rke2_addons_delete_on_disable: true` |
-| `repo` | yes | Helm chart repository URL |
+| `repo` | yes, unless `chart` is `oci://...` or a chart URL | Helm chart repository URL. Leave it out for OCI charts: helm-controller runs `helm repo add` whenever it is set. The role fails before writing anything when an enabled addon has neither |
 | `version` | yes | Chart version to pin |
 | `namespace` | yes | Kubernetes namespace to deploy into |
 | `chart` | no | Chart name inside the repo (defaults to `name`) |
 | `values` | no | Dict of Helm values merged into the HelmChart spec |
+| `valuesSecrets` | no | List of `{name, keys, ignoreUpdates}`: Secrets in `kube-system` whose keys hold Helm values files (e.g. written with `rke2_manifests`), rendered as `spec.valuesSecrets` |
+| `timeout` | no | Helm operation timeout as a duration string with a unit (`10m`, `90s`); a bare number such as `600` fails the role. helm-controller default is `300s` |
 | `bootstrap` | no | Apply during cluster bootstrap (before kube-apiserver is ready) |
 | `set` | no | Dict of scalar Helm overrides rendered under `spec.set` |
 | `repoCA` | no | PEM CA certificate(s) for the chart repo (air-gap). A value without `BEGIN CERTIFICATE` is treated as a ConfigMap name and rendered as `repoCAConfigMap` (compatibility) |
 | `repoCAConfigMap` | no | Name of a ConfigMap in `kube-system` holding CA certificates for the chart repo |
 | `authSecret` | no | Name of an existing Secret with repo credentials (air-gap Nexus/Harbor) |
 | `failurePolicy` | no | `reinstall` or `abort` on chart failure |
+
+Addon and HelmChartConfig files (`rke2_addons`, `rke2_helmchartconfigs`, and
+the `rke2_traefik_config` and `rke2_ingress_nginx_config` overrides) are written
+mode `0600`, and their content is never logged or shown in `--diff` (values may
+carry secrets).
+
+An OCI chart whose values come from a Secret:
+
+```yaml
+rke2_addons:
+  - name: hcloud-ccm
+    enabled: true
+    chart: oci://registry.example.com/charts/hcloud-cloud-controller-manager
+    version: "1.39.3"
+    namespace: kube-system
+    bootstrap: true
+    timeout: 10m
+    valuesSecrets:
+      - name: hcloud-ccm-values
+        keys:
+          - values.yaml
+```
+
+### Raw manifests
+
+`rke2_manifests` writes Kubernetes manifests as-is to
+`<rke2_data_dir>/server/manifests/manifest-<name>.yml` on the bootstrap server,
+for the Secrets and ConfigMaps addons need (repository credentials,
+`valuesSecrets`, CA bundles). Files are mode `0600` and their content is never
+logged or shown in `--diff`.
+
+```yaml
+rke2_manifests:
+  - name: hcloud-ccm-values
+    content: |
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: hcloud-ccm-values
+        namespace: kube-system
+      stringData:
+        values.yaml: |
+          env:
+            HCLOUD_TOKEN:
+              value: "{{ vault_hcloud_token }}"
+```
+
+| Key | Required | Description |
+|-----|----------|-------------|
+| `name` | yes | Unique; lowercase letters, digits, `.` and `-`; used for the file name |
+| `content` | yes, unless `state: absent` | A YAML string (several documents allowed), a mapping, or a non-empty list of documents (mappings) |
+| `state` | no | `present` (default) or `absent`, which removes `manifest-<name>.yml` |
+
+The role checks names, `state` and `content` before writing anything and names
+the offending entries (never their content). Removing an entry from the list
+leaves its file in place, and RKE2 re-applies that file on every server
+restart. Set `state: absent` instead, so a stale Secret cannot come back, and
+keep the entry until every server has run. Deleting a file does not delete the
+resources from the cluster (RKE2 behaviour).
 
 > **HelmChart vs HelmChartConfig:** use `rke2_addons` to deploy a **new** chart
 > (HelmChart CRD); use `rke2_helmchartconfigs` to override values of a chart
@@ -812,7 +941,7 @@ The role ships four [Molecule](https://molecule.readthedocs.io/) scenarios:
 
 | Scenario | Driver | Validates |
 |----------|--------|-----------|
-| `config-render` | docker | Single-node config/template rendering (proxy, CNI, etcd, CIS, kube-vip, audit, addons, HelmChartConfigs). NOT a running cluster. |
+| `config-render` | docker | Single-node config/template rendering (proxy, CNI, etcd, CIS, kube-vip, VIP input checks, node interface detection, Pod Security config, audit, raw manifests, addons, HelmChartConfigs, no secret in --diff output, Longhorn prerequisites). NOT a running cluster. |
 | `config-render-ha` | docker | HA kube-vip manifest rendering - DaemonSet kind, svc_enable, RBAC endpointslices, cloud provider, agent token. NOT a running cluster. |
 | `config-render-keepalived` | docker | keepalived.conf VRRP path - unicast, state BACKUP, nopreempt, health scripts, failover.env, kube-vip cleanup. NOT a running cluster. |
 | `cluster` | VM (delegated) | Real RKE2 cluster end-to-end - all nodes Ready, /healthz ok, etcd member count, VIP ports, etcd snapshot key. |

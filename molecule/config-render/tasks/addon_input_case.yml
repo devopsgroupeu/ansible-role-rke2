@@ -1,0 +1,32 @@
+---
+# Included by side_effect.yml once per case: runs addons.yml with the case's
+# rke2_manifests and rke2_addons, and records the assert message, if any.
+- name: Run addons.yml for case {{ _case.name }}
+  block:
+    - name: Include the addon tasks
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: addons.yml
+      vars:
+        rke2_data_dir: /tmp/rke2-input
+        rke2_manifests: "{{ _case.manifests | default([]) }}"
+        rke2_addons: "{{ _case.addons | default([]) }}"
+        rke2_helmchartconfigs: []
+
+    - name: Record the pass of case {{ _case.name }}
+      ansible.builtin.set_fact:
+        _case_failed: false
+        _case_msg: ""
+  rescue:
+    - name: Record the failure of case {{ _case.name }}
+      ansible.builtin.set_fact:
+        _case_failed: true
+        _case_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+- name: Assert the expected outcome of case {{ _case.name }}
+  ansible.builtin.assert:
+    that:
+      - _case_failed == (_case.expect is defined)
+      - _case.expect is not defined or _case_msg is search(_case.expect)
+      - "'input-canary' not in _case_msg"
+    fail_msg: "case {{ _case.name }}: failed={{ _case_failed }}, message: {{ _case_msg }}"

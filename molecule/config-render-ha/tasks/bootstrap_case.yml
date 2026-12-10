@@ -1,0 +1,107 @@
+---
+# Included by side_effect.yml once per case: puts etcd data on
+# the case's servers, runs the bootstrap check and renders the server and
+# agent config. The bootstrap server renders no server: key; the other
+# servers and the agents join through it (its node IP when set, else its
+# name).
+- name: Forget the bootstrap server of the previous case
+  ansible.builtin.set_fact:
+    _rke2_run_bootstrap_server: ""
+  delegate_to: localhost
+  delegate_facts: true
+  run_once: true
+
+- name: Create etcd data for case {{ _case.name }}
+  ansible.builtin.file:
+    path: /var/lib/rancher/rke2/server/db/etcd/member/wal
+    state: directory
+    mode: "0700"
+  delegate_to: "{{ item }}"
+  loop: "{{ _case.data | default([]) }}"
+  run_once: true
+
+# A fact, so hostvars carries it like an inventory value. _case.node_ip is
+# dual-stack, with N for 11 + the server's index: the join address must take
+# the first address, in brackets when it is IPv6.
+- name: Set the node IPs for case {{ _case.name }}
+  ansible.builtin.set_fact:
+    rke2_node_ip: "{{ _case.node_ip | replace('N', (11 + groups['server_nodes'].index(inventory_hostname)) | string) }}"
+  when: _case.node_ip is defined
+
+- name: Set the per-node node IPs for case {{ _case.name }}
+  ansible.builtin.set_fact:
+    rke2_server_nodes: "{{ _case.server_nodes }}"
+  when: _case.server_nodes is defined
+
+- name: Run the bootstrap check for case {{ _case.name }}
+  block:
+    - name: Include the bootstrap check
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: bootstrap_check.yml
+      vars:
+        rke2_bootstrap_server: "{{ _case.named | default('') }}"
+
+    - name: Render the server config for case {{ _case.name }}
+      ansible.builtin.template:
+        src: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/templates/server-config.yml.j2"
+        dest: /tmp/rke2-bootstrap-case.yaml
+        mode: "0600"
+      vars:
+        _rke2_cluster_token: "preset-token-ha"
+
+    - name: Read the rendered config for case {{ _case.name }}
+      ansible.builtin.slurp:
+        src: /tmp/rke2-bootstrap-case.yaml
+      register: _case_render
+
+    - name: Render the agent config for case {{ _case.name }}
+      ansible.builtin.template:
+        src: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}/templates/agent-config.yml.j2"
+        dest: /tmp/rke2-bootstrap-case-agent.yaml
+        mode: "0600"
+      vars:
+        _rke2_cluster_token: "preset-token-ha"
+
+    - name: Read the rendered agent config for case {{ _case.name }}
+      ansible.builtin.slurp:
+        src: /tmp/rke2-bootstrap-case-agent.yaml
+      register: _case_agent_render
+
+    - name: Record the pass of case {{ _case.name }}
+      ansible.builtin.set_fact:
+        _case_msg: ""
+        _case_server: "{{ (_case_render.content | b64decode | from_yaml)['server'] | default('none') }}"
+        _case_agent_server: "{{ (_case_agent_render.content | b64decode | from_yaml)['server'] | default('none') }}"
+  rescue:
+    - name: Record the failure of case {{ _case.name }}
+      ansible.builtin.set_fact:
+        _case_msg: "{{ ansible_failed_result.msg | default('') }}"
+        _case_server: ""
+        _case_agent_server: ""
+  always:
+    - name: Reset the node IPs of case {{ _case.name }}
+      ansible.builtin.set_fact:
+        rke2_node_ip: ""
+        rke2_server_nodes: []
+      when: _case.node_ip is defined or _case.server_nodes is defined
+
+    - name: Remove the etcd data of case {{ _case.name }}
+      ansible.builtin.file:
+        path: /var/lib/rancher/rke2/server/db
+        state: absent
+      delegate_to: "{{ item }}"
+      loop: "{{ _case.data | default([]) }}"
+      run_once: true
+
+# Agents join through the bootstrap server too, so the agent config has
+# the join URL on every host.
+- name: Assert the expected outcome of case {{ _case.name }}
+  vars:
+    _url: "https://{{ _case.address | default(_case.bootstrap) }}:9345"
+  ansible.builtin.assert:
+    that: >-
+      (_case_server == '' and _case_msg is search(_case.expect)) if _case.expect is defined
+      else (_case_msg == '' and _case_agent_server == _url
+            and _case_server == ('none' if inventory_hostname == _case.bootstrap else _url))
+    fail_msg: "case {{ _case.name }}: server is {{ _case_server }}, agent server is {{ _case_agent_server }}, message: {{ _case_msg }}"

@@ -39,6 +39,20 @@
         - /data/rke2/server
         - /data/rke2/server/manifests
         - /usr/local/bin
+        # The NetworkManager package ships it; the mock below does not.
+        - /etc/NetworkManager/conf.d
+
+    # converge.yml sets rke2_node_ip: 192.168.10.5 and no rke2_vip_interface,
+    # so the role must find this interface by the address.
+    - name: Put the node address on a second interface
+      ansible.builtin.shell: |
+        ip link show priv0 >/dev/null 2>&1 && exit 0
+        ip link add priv0 type dummy
+        ip addr add 192.168.10.5/24 dev priv0
+        ip link set priv0 up
+        echo added
+      register: _priv0
+      changed_when: "'added' in _priv0.stdout"
 
     - name: Create mock rke2 binary
       ansible.builtin.copy:
@@ -93,6 +107,61 @@
 
           [Install]
           WantedBy=multi-user.target
+
+    # An EL9 node as RKE2 sees it: NetworkManager running, nm-cloud-setup
+    # enabled. Each reload logs whether rke2-server was active at that time,
+    # so verify.yml can tell the reload came before the first RKE2 start.
+    - name: Create mock NetworkManager and nm-cloud-setup units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.key }}"
+        mode: "0644"
+        content: "{{ item.value }}"
+      loop: "{{ _units | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      vars:
+        _units:
+          NetworkManager.service: |
+            [Unit]
+            Description=Network Manager (mock)
+
+            [Service]
+            ExecStart=/bin/sleep infinity
+            ExecReload=/bin/sh -c 'systemctl is-active rke2-server.service >> /run/nm-reload.log; true'
+
+            [Install]
+            WantedBy=multi-user.target
+          nm-cloud-setup.service: |
+            [Unit]
+            Description=Automatically configure NetworkManager in cloud (mock)
+
+            [Service]
+            Type=oneshot
+            ExecStart=/bin/true
+
+            [Install]
+            WantedBy=NetworkManager.service
+          nm-cloud-setup.timer: |
+            [Unit]
+            Description=Periodically run nm-cloud-setup (mock)
+
+            [Timer]
+            OnBootSec=5min
+            OnUnitActiveSec=5min
+
+            [Install]
+            WantedBy=timers.target
+
+    - name: Start NetworkManager and enable nm-cloud-setup
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+        daemon_reload: true
+      loop:
+        - NetworkManager.service
+        - nm-cloud-setup.timer
+        - nm-cloud-setup.service
 
 - name: Generate throwaway root CA for config-render tests
   hosts: all

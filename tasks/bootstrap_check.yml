@@ -1,11 +1,29 @@
 ---
-# The first host in server_nodes always initialises the cluster (its config
-# has no server: key). If that host lost its data (rebuilt VM, new disk) while
-# another server still holds etcd data, starting it would create a second,
-# independent cluster. Fail instead of silently initialising.
+# Picks the bootstrap server, the one server whose config has no server: key
+# and that the others join: rke2_bootstrap_server when set, else the first
+# server in server_nodes that holds etcd data, else (new cluster) the first
+# server. So the inventory order does not matter: a rebuilt or reordered
+# server joins the running cluster. A bootstrap server without data starts a
+# new cluster, so the check refuses that while another server holds data or
+# could not be checked (it may run the cluster).
+- name: Assert rke2_bootstrap_server is a server
+  ansible.builtin.assert:
+    that: rke2_bootstrap_server in groups['server_nodes'] | default([])
+    fail_msg: >-
+      rke2_bootstrap_server {{ rke2_bootstrap_server }} is not in server_nodes
+      ({{ groups['server_nodes'] | default([]) | join(', ') }}).
+    quiet: true
+  run_once: true
+  when: rke2_bootstrap_server | length > 0
+
+# etcd data means the WAL directory, RKE2's own test for an initialised
+# etcd (IsInitialized). A join that failed (a duplicate node name, say)
+# leaves an empty server/db/etcd behind; counting that would make a rebuilt
+# server the bootstrap server of the next run, and it would initialise a
+# second cluster.
 - name: Check which servers already hold etcd data
   ansible.builtin.stat:
-    path: "{{ rke2_data_dir }}/server/db/etcd"
+    path: "{{ rke2_data_dir }}/server/db/etcd/member/wal"
   delegate_to: "{{ item }}"
   loop: "{{ groups['server_nodes'] | default([]) }}"
   register: _rke2_etcd_data
@@ -18,24 +36,55 @@
   ignore_errors: true
   failed_when: false
 
-- name: Refuse to initialise a second cluster on the first server
-  vars:
-    _first: "{{ groups['server_nodes'][0] }}"
-    # Unreachable or unreadable servers count as "unknown" and never block.
-    _first_initialised: >-
-      {{ _rke2_etcd_data.results | selectattr('item', 'equalto', _first)
-         | map(attribute='stat.exists', default=true) | first | default(true) }}
-    _initialised_peers: >-
-      {{ _rke2_etcd_data.results | rejectattr('item', 'equalto', _first)
-         | selectattr('stat', 'defined') | selectattr('stat.exists') | map(attribute='item') | list }}
+# run_once: the facts are set on every host of the play, so all agree.
+- name: List the servers that hold etcd data
+  ansible.builtin.set_fact:
+    _rke2_etcd_holders: "{{ _rke2_etcd_data.results | selectattr('stat', 'defined') | selectattr('stat.exists') | map(attribute='item') | list }}"
+    # Unreachable, or the stat failed.
+    _rke2_etcd_unknown: "{{ _rke2_etcd_data.results | rejectattr('stat', 'defined') | map(attribute='item') | list }}"
+  run_once: true
+  when: groups['server_nodes'] | default([]) | length > 0
+
+# Once per playbook run, kept on localhost: run_once runs again in every
+# serial batch and in every play, and a server that joined in an earlier
+# batch holds data by then, so a second choice could move the bootstrap
+# server mid-run and restart the servers that already joined.
+- name: Choose the bootstrap server for this run
+  ansible.builtin.set_fact:
+    _rke2_run_bootstrap_server: "{{ rke2_bootstrap_server or (_rke2_etcd_holders + groups['server_nodes'])[0] }}"
+  delegate_to: localhost
+  delegate_facts: true
+  run_once: true
+  when:
+    - groups['server_nodes'] | default([]) | length > 0
+    - hostvars['localhost']['_rke2_run_bootstrap_server'] | default('') | length == 0
+
+- name: Use the bootstrap server of this run
+  ansible.builtin.set_fact:
+    _rke2_bootstrap_server: "{{ hostvars['localhost']['_rke2_run_bootstrap_server'] }}"
+  run_once: true
+  when: groups['server_nodes'] | default([]) | length > 0
+
+# Per batch: a server can go down between batches.
+- name: Refuse to initialise a second cluster
   ansible.builtin.assert:
-    that:
-      - _first_initialised | bool or _initialised_peers | length == 0
+    that: _rke2_bootstrap_server in _rke2_etcd_holders or (_rke2_etcd_holders + _rke2_etcd_unknown) | length == 0
     fail_msg: >-
-      {{ _first }} is first in server_nodes but has no etcd data, while
-      {{ _initialised_peers | join(', ') }} already run a cluster. Starting it would
-      initialise a second, independent cluster. Put an initialised server first in
-      server_nodes so {{ _first }} joins as an additional server.
+      {% if _rke2_bootstrap_server in _rke2_etcd_unknown %}
+      The bootstrap server {{ _rke2_bootstrap_server }} could not be checked for
+      etcd data. Make it reachable, or set rke2_bootstrap_server to a reachable
+      server that holds etcd data.
+      {% elif _rke2_etcd_holders | length > 0 %}
+      {{ _rke2_bootstrap_server }} has no etcd data, while {{ _rke2_etcd_holders | join(', ') }}
+      already run a cluster. As bootstrap server it would initialise a second,
+      independent cluster. Set rke2_bootstrap_server to one of them, or leave it
+      empty to pick one automatically.
+      {% else %}
+      No reachable server holds etcd data, but {{ _rke2_etcd_unknown | join(', ') }} could
+      not be checked. If it runs the cluster, {{ _rke2_bootstrap_server }} would
+      initialise a second, independent cluster. Make it reachable, or remove it
+      from server_nodes to start a new cluster.
+      {% endif %}
     quiet: true
   run_once: true
-  when: groups['server_nodes'] | default([]) | length > 1
+  when: groups['server_nodes'] | default([]) | length > 0

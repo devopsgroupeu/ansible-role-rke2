@@ -1,8 +1,8 @@
-{% if inventory_hostname != groups['server_nodes'][0] %}
+{% if inventory_hostname != _rke2_bootstrap_server %}
 token: {{ _rke2_cluster_token | to_json }}
-server: {{ ('https://' ~ (rke2_server_join_address if rke2_server_join_address | default('') | length > 0 else hostvars[groups['server_nodes'][0]]['ansible_host'] | default(groups['server_nodes'][0])) ~ ':9345') | to_json }}
+server: {{ ('https://' ~ (rke2_server_join_address if rke2_server_join_address | default('') | length > 0 else _rke2_bootstrap_address) ~ ':9345') | to_json }}
 {% elif rke2_cluster_token | default('') | length > 0 %}
-{# Without token: the first server creates a random one and joiners fail. #}
+{# Without token: the bootstrap server creates a random one and joiners fail. #}
 token: {{ rke2_cluster_token | to_json }}
 {% endif %}
 
@@ -39,10 +39,9 @@ cluster-domain: "{{ rke2_cluster_domain }}"
 
 {% set _server_match = rke2_server_nodes | selectattr('host', 'in', [inventory_hostname, ansible_host | default(inventory_hostname)]) | list %}
 {% set _node = _server_match[0] if _server_match | length > 0 else {} %}
-{% set _node_ip = _node.get('node-ip', rke2_node_ip) %}
 {% set _node_ext_ip = _node.get('node-external-ip', rke2_node_external_ip) %}
-{% if _node_ip | length > 0 %}
-node-ip: "{{ _node_ip }}"
+{% if _rke2_node_ip | length > 0 %}
+node-ip: "{{ _rke2_node_ip }}"
 {% endif %}
 {% if _node_ext_ip | length > 0 %}
 node-external-ip: "{{ _node_ext_ip }}"
@@ -130,6 +129,10 @@ profile: "{{ rke2_cis_profile }}"
 audit-policy-file: "/etc/rancher/rke2/audit-policy.yaml"
 {% endif %}
 
+{% if rke2_pod_security_admission_config | default('') | length > 0 %}
+pod-security-admission-config-file: "/etc/rancher/rke2/pod-security-admission-config.yaml"
+{% endif %}
+
 {% if rke2_disable_cloud_controller | default(false) | bool %}
 disable-cloud-controller: true
 {% endif %}
@@ -138,7 +141,8 @@ disable-cloud-controller: true
 cloud-provider-name: "{{ rke2_cloud_provider_name }}"
 {% endif %}
 
-{% if rke2_selinux | default(false) | bool %}
+{# Ubuntu and Debian have no SELinux, so only RHEL-family nodes get it. #}
+{% if rke2_selinux | default(false) | bool and ansible_facts['os_family'] == 'RedHat' %}
 selinux: true
 {% endif %}
 

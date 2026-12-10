@@ -1,0 +1,46 @@
+---
+# Finds the network interface that holds _rke2_node_ip (the first address of
+# a dual-stack value), for kube-vip and canal when their interface is not set.
+- name: Find the network interface that holds the node IP
+  vars:
+    _address: "{{ _rke2_node_ip.split(',')[0] | trim }}"
+  ansible.builtin.set_fact:
+    _rke2_node_interface: >-
+      {%- set found = namespace(device='') -%}
+      {%- for name in ansible_facts['interfaces'] | map('replace', '-', '_') if ansible_facts[name] is defined -%}
+      {%- set iface = ansible_facts[name] -%}
+      {%- set addresses = [iface['ipv4']['address'] | default('')]
+          + iface['ipv4_secondaries'] | default([]) | map(attribute='address') | list
+          + iface['ipv6'] | default([]) | map(attribute='address') | list -%}
+      {%- if not found.device and _address in addresses -%}
+      {%- set found.device = iface['device'] -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ found.device }}
+
+- name: Fail when no network interface holds the node IP
+  ansible.builtin.assert:
+    that: _rke2_node_interface | length > 0
+    fail_msg: >-
+      {{ _rke2_node_ip.split(',')[0] | trim }} (the node IP: rke2_node_ip, or
+      node-ip in rke2_server_nodes / rke2_agent_nodes) is on no network
+      interface of {{ inventory_hostname }}. Set the node IP to an address of
+      the node, or set rke2_vip_interface and the CNI interface yourself.
+    quiet: true
+
+# flannel.iface is one value for the whole cluster, taken from the first
+# server (cni-config.yml.j2): every node must have the same interface name.
+- name: Assert the node IP is on the canal interface of the bootstrap server
+  vars:
+    _first: "{{ hostvars[_rke2_bootstrap_server]['_rke2_node_interface'] | default(_rke2_node_interface) }}"
+  ansible.builtin.assert:
+    that: _rke2_node_interface == _first
+    fail_msg: >-
+      Canal sets flannel.iface to {{ _first }} (the interface of
+      {{ _rke2_bootstrap_server }}) on every node, but the node IP of
+      {{ inventory_hostname }} is on {{ _rke2_node_interface }}. Set
+      rke2_cni_configs.canal.flannel.iface to an interface name every node has.
+    quiet: true
+  when:
+    - rke2_cni == 'canal'
+    - rke2_cni_configs['canal']['flannel']['iface'] | default('') | length == 0

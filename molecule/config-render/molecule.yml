@@ -29,7 +29,7 @@ provisioner:
         vars:
           ansible_user: root
           # The version the mock binary reports and converge installs.
-          rke2_version: v1.36.6+rke2r2
+          rke2_version: v1.37.3+rke2r1
 
 verifier:
   name: ansible

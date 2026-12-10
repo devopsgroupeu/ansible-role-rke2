@@ -1,0 +1,35 @@
+---
+# Included by side_effect.yml once per case: runs vip.yml with the case's
+# variables and records the assert message, if any.
+- name: Run vip.yml for case {{ _case.name }}
+  block:
+    - name: Include the VIP tasks
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: vip.yml
+      vars:
+        rke2_data_dir: /tmp/rke2-vip
+        rke2_vip_manager: kubevip
+        rke2_vip_interface: eth0
+        rke2_kubevip_cloud_provider_enabled: true
+        rke2_vip_address: "{{ _case.vip }}"
+        rke2_kubevip_load_balancer_ip_range: "{{ _case.range }}"
+        rke2_node_ip: "{{ _case.node_ip | default('') }}"
+        rke2_server_nodes: "{{ _case.server_nodes | default([]) }}"
+
+    - name: Record the pass of case {{ _case.name }}
+      ansible.builtin.set_fact:
+        _case_failed: false
+        _case_msg: ""
+  rescue:
+    - name: Record the failure of case {{ _case.name }}
+      ansible.builtin.set_fact:
+        _case_failed: true
+        _case_msg: "{{ ansible_failed_result.msg | default('') }}"
+
+- name: Assert the expected outcome of case {{ _case.name }}
+  ansible.builtin.assert:
+    that:
+      - _case_failed == (_case.expect is defined)
+      - _case.expect is not defined or _case_msg is search(_case.expect)
+    fail_msg: "case {{ _case.name }}: failed={{ _case_failed }}, message: {{ _case_msg }}"

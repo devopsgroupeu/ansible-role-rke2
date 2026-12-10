@@ -46,7 +46,22 @@
       kind: Policy
       rules:
         - level: Metadata
+    # On priv0 (prepare.yml); kube-vip gets that interface, as
+    # rke2_vip_interface is not set.
     rke2_node_ip: "192.168.10.5"
+    rke2_pod_security_admission_config:
+      apiVersion: apiserver.config.k8s.io/v1
+      kind: AdmissionConfiguration
+      plugins:
+        - name: PodSecurity
+          configuration:
+            apiVersion: pod-security.admission.config.k8s.io/v1
+            kind: PodSecurityConfiguration
+            defaults:
+              enforce: restricted
+              enforce-version: latest
+            exemptions:
+              namespaces: [argocd, longhorn-system]
     rke2_node_external_ip: "203.0.113.5"
     rke2_system_default_registry: "registry.example.com:5000"
     rke2_cluster_dns: "10.43.0.10"
@@ -54,6 +69,59 @@
     rke2_traefik_config: |
       service:
         enabled: true
+    # A YAML string (two documents), a mapping and a list of documents.
+    rke2_manifests:
+      - name: repo-secret
+        content: |
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: repo-secret
+            namespace: kube-system
+          stringData:
+            key: manifest-secret-value
+          ---
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: repo-ca
+            namespace: kube-system
+          data:
+            ca.crt: not-a-secret
+      - name: auth-delegator
+        content:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: eso-auth-delegator
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: ClusterRole
+            name: system:auth-delegator
+          subjects:
+            - kind: ServiceAccount
+              name: external-secrets
+              namespace: external-secrets
+      - name: object-store
+        content:
+          - apiVersion: v1
+            kind: Service
+            metadata:
+              name: object-store
+              namespace: kube-system
+            spec:
+              ports:
+                - port: 9000
+          - apiVersion: discovery.k8s.io/v1
+            kind: EndpointSlice
+            metadata:
+              name: object-store
+              namespace: kube-system
+              labels:
+                kubernetes.io/service-name: object-store
+            addressType: IPv4
+            endpoints:
+              - addresses: ["192.168.10.21"]
     rke2_addons:
       - name: argocd
         enabled: true
@@ -83,6 +151,21 @@
         version: "2.0.0"
         namespace: cm-ca-addon
         repoCAConfigMap: harbor-ca
+      # OCI chart without repo, values from Secrets and a Helm timeout.
+      - name: oci-addon
+        enabled: true
+        chart: oci://registry.example.com/charts/oci-addon
+        version: "1.2.3"
+        namespace: oci-addon
+        timeout: 15m
+        valuesSecrets:
+          - name: repo-secret
+            keys:
+              - values.yaml
+          - name: optional-values
+            keys:
+              - extra.yaml
+            ignoreUpdates: true
       - name: disabled-addon
         enabled: false
         repo: "https://example.com/helm"

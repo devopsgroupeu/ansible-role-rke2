@@ -1,15 +1,113 @@
 ---
-# addons.yml - Deploy optional cluster addons via RKE2 HelmChart CRDs
-# RKE2 watches {{ rke2_data_dir }}/server/manifests/ and applies HelmChart resources automatically.
-# Only runs on the first server node.
+# addons.yml - Deploy raw manifests and optional cluster addons via RKE2 HelmChart CRDs
+# RKE2 watches {{ rke2_data_dir }}/server/manifests/ and applies the files automatically.
+# Only runs on the bootstrap server. Manifests and addon files may carry
+# secrets: they are 0600, no_log and kept out of --diff.
 
+# 0755, the mode RKE2 itself sets on every start: any other mode is reset by
+# the next restart and reported as a change by the run after it. The parent
+# directory is 0700 and the files are 0600.
 - name: Ensure addons manifests directory exists
   ansible.builtin.file:
     path: "{{ rke2_data_dir }}/server/manifests"
     state: directory
     owner: root
     group: root
-    mode: "0750"
+    mode: "0755"
+
+# Only names go into the messages below: entries and addons carry secrets.
+- name: Assert raw manifest entries are complete and unique
+  vars:
+    _names: "{{ rke2_manifests | map(attribute='name') | list }}"
+    _bad_names: "{{ _names | reject('match', '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$') | list }}"
+    _bad_state: >-
+      {{ rke2_manifests | selectattr('state', 'defined') | rejectattr('state', 'in', ['present', 'absent'])
+         | map(attribute='name') | list }}
+    _present: >-
+      {{ rke2_manifests | selectattr('state', 'undefined') | list
+         + rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
+    _no_content: "{{ _present | selectattr('content', 'undefined') | map(attribute='name') | list }}"
+    # Content must be a YAML string, a mapping or a non-empty list of mappings.
+    # The names, comma-separated; None when there are none.
+    _bad_content: >-
+      {%- for m in _present if m.content is defined and m.content is not string and m.content is not mapping
+          and (m.content is not sequence or m.content | length == 0 or m.content | reject('mapping') | list | length > 0) -%}
+      {{ m.name }}{{ ', ' if not loop.last }}
+      {%- endfor -%}
+  ansible.builtin.assert:
+    that:
+      - _bad_names | length == 0
+      - _names | unique | length == _names | length
+      - _bad_state | length == 0
+      - _no_content | length == 0
+      - _bad_content | default('', true) | length == 0
+    fail_msg: >-
+      rke2_manifests: names must be lowercase letters, digits, '.' and '-'
+      (they become manifest-<name>.yml) and unique, state present or absent,
+      and every present entry needs content: a YAML string, a mapping or a
+      non-empty list of mappings.
+      Bad names: {{ _bad_names | join(', ') }}.
+      Duplicate names: {% for n in _names | unique if _names | select('equalto', n) | list | length > 1 %}{{ n }}{{ ', ' if not loop.last }}{% endfor %}.
+      Bad state: {{ _bad_state | join(', ') }}.
+      Missing content: {{ _no_content | join(', ') }}.
+      Bad content: {{ _bad_content | default('', true) }}.
+    quiet: true
+  when: rke2_manifests | length > 0
+
+- name: Deploy raw manifests
+  ansible.builtin.copy:
+    # A YAML string, a mapping or a list of documents.
+    content: "{{ item.content if item.content is string
+      else item.content | to_nice_yaml(indent=2) if item.content is mapping
+      else item.content | map('to_nice_yaml', indent=2) | join('---\n') }}"
+    dest: "{{ rke2_data_dir }}/server/manifests/manifest-{{ item.name }}.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: >-
+    {{ rke2_manifests | selectattr('state', 'undefined') | list
+       + rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'present') | list }}
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true
+  diff: false
+
+# Only the file goes: RKE2 does not delete what it applied from it.
+- name: Remove raw manifests with state absent
+  ansible.builtin.file:
+    path: "{{ rke2_data_dir }}/server/manifests/manifest-{{ item }}.yml"
+    state: absent
+  loop: >-
+    {{ rke2_manifests | selectattr('state', 'defined') | selectattr('state', 'equalto', 'absent')
+       | map(attribute='name') | list }}
+
+# helm-controller needs a repo unless the chart is an oci:// reference or a
+# chart URL, and a timeout is a Go duration with a unit ("600" is rejected).
+- name: Assert enabled addons have a chart source and a valid timeout
+  vars:
+    _enabled: "{{ rke2_addons | selectattr('enabled', 'equalto', true) | list }}"
+    _repoless: >-
+      {{ _enabled | selectattr('repo', 'undefined') | list
+         + _enabled | selectattr('repo', 'defined') | selectattr('repo', 'equalto', '') | list }}
+    _no_repo: >-
+      {{ (_repoless | selectattr('chart', 'undefined') | list
+          + _repoless | selectattr('chart', 'defined') | rejectattr('chart', 'match', '^(oci|https?)://') | list)
+         | map(attribute='name') | list }}
+    _timed: "{{ _enabled | selectattr('timeout', 'defined') | list }}"
+    _bad_timeout: >-
+      {{ (_timed | rejectattr('timeout', 'string') | list
+          + _timed | selectattr('timeout', 'string') | rejectattr('timeout', 'match', '^([0-9]+([.][0-9]+)?(ns|us|ms|s|m|h))+$') | list)
+         | map(attribute='name') | list }}
+  ansible.builtin.assert:
+    that:
+      - _no_repo | length == 0
+      - _bad_timeout | length == 0
+    fail_msg: >-
+      rke2_addons: set repo unless chart is an oci:// reference or a chart
+      URL ({{ _no_repo | join(' ') }}), and give timeout as a duration
+      string with a unit such as 10m or 90s ({{ _bad_timeout | join(' ') }}).
+    quiet: true
+  when: rke2_addons | selectattr('enabled', 'equalto', true) | list | length > 0
 
 - name: Deploy addon HelmChart manifests
   ansible.builtin.template:
@@ -17,10 +115,12 @@
     dest: "{{ rke2_data_dir }}/server/manifests/addon-{{ item.name }}.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
   loop: "{{ rke2_addons | selectattr('enabled', 'equalto', true) | list }}"
   loop_control:
     label: "{{ item.name }}"
+  no_log: true
+  diff: false
 
 - name: Remove disabled addon HelmChart manifests
   ansible.builtin.file:
@@ -40,7 +140,7 @@
     label: "{{ item.name }}"
   register: _addon_delete
   changed_when: "'deleted' in _addon_delete.stdout"
-  delegate_to: "{{ groups['server_nodes'][0] }}"
+  delegate_to: "{{ _rke2_bootstrap_server }}"
   run_once: true
   when: rke2_addons_delete_on_disable | default(false) | bool
 
@@ -50,8 +150,10 @@
     dest: "{{ rke2_data_dir }}/server/manifests/helmchartconfig-{{ item.name }}.yml"
     owner: root
     group: root
-    mode: "0644"
+    mode: "0600"
   loop: "{{ rke2_helmchartconfigs | default([]) }}"
   loop_control:
     label: "{{ item.name }}"
+  no_log: true
+  diff: false
   when: rke2_helmchartconfigs | default([]) | length > 0
