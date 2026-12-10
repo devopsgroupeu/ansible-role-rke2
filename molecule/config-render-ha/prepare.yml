@@ -105,7 +105,9 @@
 
     # Reports the node Ready after one second, so serial restarts are at least
     # one second apart and the verify step can tell them from parallel ones.
-    # Every call is logged so tests can check which node name was used.
+    # Every call is logged so tests can check which node name was used. While
+    # /tmp/rke2-mock-notready holds a count above 0, a call reports the node
+    # NotReady and counts down.
     - name: Create mock kubectl
       ansible.builtin.copy:
         dest: /var/lib/rancher/rke2/bin/kubectl
@@ -114,9 +116,15 @@
           #!/bin/bash
           echo "$*" >> /tmp/rke2-mock-kubectl.log
           sleep 1
+          status=Ready ready=True
+          n="$(cat /tmp/rke2-mock-notready 2>/dev/null || echo 0)"
+          if [ "${n}" -gt 0 ]; then
+            echo $((n - 1)) > /tmp/rke2-mock-notready
+            status=NotReady ready=False
+          fi
           case "$*" in
-            *jsonpath*) echo -n True ;;
-            *) echo "mock-node Ready <none> 1m {{ rke2_version }}" ;;
+            *jsonpath*) echo -n "${ready}" ;;
+            *) echo "mock-node ${status} <none> 1m {{ rke2_version }}" ;;
           esac
 
     - name: Create mock kubeconfig

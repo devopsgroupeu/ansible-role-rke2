@@ -217,10 +217,20 @@
 
 # The agent's container hostname (rke2-agent1-host) differs from the name it
 # registers with (inventory_hostname), so a hostname-based name would be wrong.
+# The node reports NotReady once after the restart: the wait must not take
+# the NotReady status for Ready.
 - name: Rolling restart of an agent uses its registered node name
   hosts: agent_nodes
   gather_facts: true
   tasks:
+    # On the server rolling_restart drives kubectl from (same expression).
+    - name: Report the node NotReady on the next kubectl call
+      ansible.builtin.copy:
+        dest: /tmp/rke2-mock-notready
+        content: "1"
+        mode: "0644"
+      delegate_to: "{{ (groups['server_nodes'] | difference([inventory_hostname]))[0] }}"
+
     - name: Run the rolling restart on the agent
       ansible.builtin.include_role:
         name: ansible-role-rke2
@@ -244,10 +254,12 @@
         that:
           - ansible_facts['nodename'] != _registered
           - _rke2_node_name == _registered
-          - (_kubectl_log.content | b64decode) is search('get node ' ~ _registered ~ ' --no-headers')
+          - (_kubectl_log.content | b64decode) is search('get node ' ~ _registered ~ ' -o jsonpath=')
+          - _node_status.attempts | default(1) > 1
         fail_msg: >-
           rolling_restart used {{ _rke2_node_name }}, the agent registered as {{ _registered }}
-          (hostname {{ ansible_facts['nodename'] }})
+          (hostname {{ ansible_facts['nodename'] }}), and checked Ready
+          {{ _node_status.attempts | default(1) }} time(s) (a NotReady node counted as Ready)
 
 # throttle alone still runs the restart handler on every server after one of
 # them failed. The handler refuses to restart while another server's

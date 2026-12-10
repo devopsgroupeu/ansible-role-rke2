@@ -70,14 +70,21 @@
     daemon_reload: true
   tags: [rke2_rolling_restart]
 
+# The Ready condition itself, as in the restart handler: the STATUS column
+# "NotReady" contains "Ready" too.
 - name: Wait for node to rejoin the cluster
-  ansible.builtin.command: >
-    {{ rke2_data_dir }}/bin/kubectl
-    --kubeconfig /etc/rancher/rke2/rke2.yaml
-    get node {{ _rke2_node_name }}
-    --no-headers
+  ansible.builtin.command:
+    argv:
+      - "{{ rke2_data_dir }}/bin/kubectl"
+      - --kubeconfig
+      - /etc/rancher/rke2/rke2.yaml
+      - get
+      - node
+      - "{{ _rke2_node_name }}"
+      - -o
+      - 'jsonpath={.status.conditions[?(@.type=="Ready")].status}'
   register: _node_status
-  until: _node_status.stdout is search('Ready')
+  until: _node_status.stdout == 'True'
   retries: 40
   delay: 15
   changed_when: false
