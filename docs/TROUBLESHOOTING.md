@@ -106,27 +106,35 @@ curl -k https://<bootstrap-server-node-ip>:9345/ping
 ## Rejoin a rebuilt server
 
 **Symptom:** a server was rebuilt (new disk or VM, same node name) and the
-role run fails to start `rke2-server` on it, or the cluster lists the old
-node as NotReady.
+role run fails on it: `Enable and start RKE2 server (additional nodes)`
+reports `Job for rke2-server.service failed`, or the restart handler reports
+`node <node> did not become Ready after the restart`. `rke2-server` on the
+rebuilt server keeps restarting, and its journal shows
+`etcd cluster join failed: duplicate node name found, please use a unique name for this node`.
+The cluster lists the old node as NotReady.
 
 The role picks a server that holds etcd data as bootstrap server, so the
 rebuilt server joins the running cluster. The cluster still knows the old
-node, though: its node password secret (`<node>.node-password.rke2` in
-`kube-system`) rejects the new node's password, and its old etcd member can
-block the join. Remove the old node first, from a healthy server:
+node, though, and its old etcd member blocks the join: RKE2 refuses a new
+member whose node name an existing member already has. The old node password
+secret (`<node>.node-password.rke2` in `kube-system`) does not block a
+server: RKE2 only logs a `NodePasswordValidationFailed` warning event
+(`hash does not match`) and keeps the stale secret. Remove the old node
+first, from a healthy server:
 
 ```bash
 export KUBECONFIG=/etc/rancher/rke2/rke2.yaml PATH=$PATH:/var/lib/rancher/rke2/bin
 
 # 1. Delete the old node. RKE2 then deletes its node password secret and
-#    removes its etcd member.
+#    removes its etcd member, within seconds.
 kubectl delete node <node>
 
-# 2. Check the node password secret is gone; delete it if not.
+# 2. Check the node password secret is gone ("NotFound"); delete it if not.
 kubectl -n kube-system get secret <node>.node-password.rke2
 kubectl -n kube-system delete secret <node>.node-password.rke2
 
-# 3. Check the old etcd member is gone (etcdctl in the etcd pod of this server).
+# 3. Check the old etcd member is gone (etcdctl in the etcd pod of this
+#    server, etcd-<node name of this server>).
 kubectl -n kube-system exec etcd-<healthy-server> -- etcdctl \
   --cacert /var/lib/rancher/rke2/server/tls/etcd/server-ca.crt \
   --cert /var/lib/rancher/rke2/server/tls/etcd/server-client.crt \
@@ -136,9 +144,24 @@ kubectl -n kube-system exec etcd-<healthy-server> -- etcdctl \
 # "member remove <id>" (the ID in the first column) instead of "member list".
 ```
 
-Then run the role again. The paths assume the default `rke2_data_dir`
-(`/var/lib/rancher/rke2`). Remove one server at a time: a three-server cluster
-keeps its etcd quorum with one server missing, not with two.
+Then run the role again. Once the old member is gone, a rebuilt server
+whose `rke2-server` kept restarting joins by itself; the role run still
+finishes its setup. A failed join leaves an empty `server/db/etcd` on the
+rebuilt server; the role does not count it as etcd data (only
+`server/db/etcd/member/wal`), so the rebuilt server does not become the
+bootstrap server.
+
+When the rebuilt server was the bootstrap server (the first server in
+`server_nodes` that holds data), the run that rejoins it picks another
+server, which loses its `server:` key and restarts once; the rebuilt server
+starts and restarts once. The next run moves the bootstrap server back to the
+rebuilt server, which restarts those two servers once more, one at a time
+(see the README, "bootstrap server"). Set `rke2_bootstrap_server` to a server
+that was not rebuilt to keep it in place.
+
+The paths assume the default `rke2_data_dir` (`/var/lib/rancher/rke2`).
+Remove one server at a time: a three-server cluster keeps its etcd quorum
+with one server missing, not with two.
 
 ---
 
