@@ -154,7 +154,7 @@ bootstrap server.
 When the rebuilt server was the bootstrap server (the first server in
 `server_nodes` that holds data), the run that rejoins it picks another
 server, which loses its `server:` key and restarts once; the rebuilt server
-starts and restarts once. The next run moves the bootstrap server back to the
+starts once. The next run moves the bootstrap server back to the
 rebuilt server, which restarts those two servers once more, one at a time
 (see the README, "bootstrap server"). Set `rke2_bootstrap_server` to a server
 that was not rebuilt to keep it in place.

@@ -707,6 +707,53 @@
         fail_msg: "installs overlapped or an agent went before a server: {{ _all }}"
       run_once: true
 
+# A new node starts once: installed, configured, started, and not restarted
+# again by the handler. The agent stands in for one: stopped, no binary.
+- name: Turn the agent into a new node
+  hosts: agent_nodes
+  gather_facts: false
+  tasks:
+    - name: Stop rke2-agent
+      ansible.builtin.systemd_service:
+        name: rke2-agent
+        state: stopped
+
+    - name: Remove the binary and the logs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/bin/rke2
+        - /tmp/rke2-mock-install.log
+        - /tmp/rke2-starts.log
+
+- name: Converge the new agent
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    rke2_converge_hosts: agent_nodes
+
+- name: Assert the new agent was installed and started once
+  hosts: agent_nodes
+  gather_facts: false
+  tasks:
+    - name: Read the install and start logs
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /tmp/rke2-mock-install.log
+        - /tmp/rke2-starts.log
+      register: _logs
+
+    - name: Assert one install and one start
+      vars:
+        _installs: "{{ _logs.results[0].content | b64decode | regex_findall('(?m)^start ') | length }}"
+        _starts: "{{ _logs.results[1].content | b64decode | regex_findall('(?m)^started$') | length }}"
+      ansible.builtin.assert:
+        that:
+          - _installs | int == 1
+          - _starts | int == 1
+        fail_msg: "the new agent was installed {{ _installs }} time(s) and started {{ _starts }} time(s), expected once each"
+
 - name: Restore the converge variables and the services
   hosts: server_nodes:agent_nodes
   gather_facts: false

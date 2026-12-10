@@ -653,7 +653,9 @@ hosts) restarts a running service inside the package transaction, so the role
 never installs on more than one server, or more than
 `rke2_agent_restart_throttle` agents, at a time. Within one play every server
 upgrades before the first agent. The upgrade runs after every config change of
-the run, so the node restarts once and the handler skips it.
+the run, so the node restarts once and the handler skips it. A new node is
+installed in parallel and started once, with its final config; the handler
+skips it too.
 
 The handlers and the upgrade only serialise the restarts: a server that comes
 back with its supervisor up but stays NotReady, or an agent that fails its

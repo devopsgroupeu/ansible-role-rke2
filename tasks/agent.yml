@@ -39,7 +39,8 @@
     - _rke2_install_needed | bool
 
 # The installer gets the resolved version, see the server install tasks.
-# These two install a new node; an installed node is upgraded at the end.
+# These two install a new node, which starts only after its config is
+# written, so they notify no restart. An installed node is upgraded at the end.
 - name: Install RKE2 agent (internet)
   ansible.builtin.command: sh /tmp/rke2-install.sh
   environment:
@@ -48,7 +49,6 @@
     INSTALL_RKE2_TYPE: "agent"
     INSTALL_RKE2_METHOD: "{{ rke2_install_method }}"
   changed_when: true
-  notify: Restart rke2-agent
   when:
     - not (rke2_airgapped | default(false) | bool)
     - _rke2_current_version == 'not_installed'
@@ -63,7 +63,6 @@
     INSTALL_RKE2_ARTIFACT_PATH: "{{ '/tmp/rke2-artifacts' if rke2_airgapped_artifacts_dir | length > 0 else '' }}"
     INSTALL_RKE2_AGENT_IMAGES_DIR: "{{ rke2_data_dir }}/agent/images"
   changed_when: true
-  notify: Restart rke2-agent
   when:
     - rke2_airgapped | default(false) | bool
     - _rke2_current_version == 'not_installed'

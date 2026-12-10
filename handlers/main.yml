@@ -12,8 +12,9 @@
 # runs the handler on the remaining servers. The peer check in the script
 # makes each server refuse to restart while another server is down.
 #
-# A node that this run already restarted after its last change (an upgrade of
-# a running node) is skipped, so it restarts once.
+# A node this run started or restarted after its last change is skipped, so
+# it starts once: a new node (installed, configured and only then started)
+# and a running node that was upgraded (server.yml, agent.yml).
 - name: Restart rke2-server
   ansible.builtin.shell:
     cmd: "{{ lookup('ansible.builtin.template', 'rke2-restart.sh.j2') }}"
@@ -23,7 +24,9 @@
     _rke2_restart_install: ""
   throttle: 1
   changed_when: true
-  when: _rke2_server_upgraded is not defined or _rke2_server_upgraded is not changed
+  when:
+    - _rke2_current_version | default('') != 'not_installed'
+    - _rke2_server_upgraded is not defined or _rke2_server_upgraded is not changed
 
 - name: Restart rke2-agent
   ansible.builtin.shell:
@@ -34,7 +37,9 @@
     _rke2_restart_install: ""
   throttle: "{{ rke2_agent_restart_throttle }}"
   changed_when: true
-  when: _rke2_agent_upgraded is not defined or _rke2_agent_upgraded is not changed
+  when:
+    - _rke2_current_version | default('') != 'not_installed'
+    - _rke2_agent_upgraded is not defined or _rke2_agent_upgraded is not changed
 
 - name: Restart keepalived
   ansible.builtin.systemd_service:
