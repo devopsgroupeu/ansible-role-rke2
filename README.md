@@ -68,7 +68,7 @@ Or pin a specific version via `requirements.yml`:
 roles:
   - name: devopsgroupeu.rke2
     src: https://github.com/devopsgroupeu/ansible-role-rke2
-    version: "v1.2.0"
+    version: "v2.0.0"
     scm: git
 ```
 
