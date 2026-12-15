@@ -8,17 +8,37 @@
           rke2_containerd_http_proxy, rke2_containerd_https_proxy, rke2_containerd_no_proxy]
          | select | list | length > 0 }}
 
-- name: Check if server proxy file exists
-  ansible.builtin.stat:
-    path: /etc/default/rke2-server
-  register: server_proxy_file
-  when: "'server_nodes' in group_names"
+# An unneeded env file is removed only when this role wrote it (marker line),
+# so a file managed elsewhere is left alone, as for registries.yaml.
+- name: Check whether this role wrote the server proxy environment file
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -qxF
+      - "# Managed by Ansible - ansible-role-rke2"
+      - /etc/default/rke2-server
+  register: _rke2_server_env_managed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - "'server_nodes' in group_names"
+    - not _rke2_proxy_env_needed | bool
 
-- name: Check if agent proxy file exists
-  ansible.builtin.stat:
-    path: /etc/default/rke2-agent
-  register: agent_proxy_file
-  when: "'agent_nodes' in group_names"
+- name: Check whether this role wrote the agent proxy environment file
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -qxF
+      - "# Managed by Ansible - ansible-role-rke2"
+      - /etc/default/rke2-agent
+  register: _rke2_agent_env_managed
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - "'agent_nodes' in group_names"
+    - not _rke2_proxy_env_needed | bool
 
 - name: Handle RKE2 server proxy configuration
   when: "'server_nodes' in group_names"
@@ -34,13 +54,13 @@
       when: _rke2_proxy_env_needed | bool
       notify: Restart rke2-server
 
-    - name: Remove RKE2 server proxy environment file if not needed
+    - name: Remove the RKE2 server proxy environment file this role wrote
       ansible.builtin.file:
         path: /etc/default/rke2-server
         state: absent
       when:
         - not _rke2_proxy_env_needed | bool
-        - server_proxy_file.stat.exists | default(false)
+        - _rke2_server_env_managed.rc | default(1) == 0
       notify: Restart rke2-server
 
 - name: Handle RKE2 agent proxy configuration
@@ -57,11 +77,11 @@
       when: _rke2_proxy_env_needed | bool
       notify: Restart rke2-agent
 
-    - name: Remove RKE2 agent proxy environment file if not needed
+    - name: Remove the RKE2 agent proxy environment file this role wrote
       ansible.builtin.file:
         path: /etc/default/rke2-agent
         state: absent
       when:
         - not _rke2_proxy_env_needed | bool
-        - agent_proxy_file.stat.exists | default(false)
+        - _rke2_agent_env_managed.rc | default(1) == 0
       notify: Restart rke2-agent

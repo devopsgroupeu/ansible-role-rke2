@@ -43,6 +43,11 @@ rke2_agent_token: ""
 # already running. Set true only when a deliberate rollback is required.
 rke2_allow_downgrade: false
 
+# Minor skip protection - refuses an upgrade that skips a Kubernetes minor
+# version (v1.35 -> v1.37), which Kubernetes does not support. Set true only
+# for a deliberate skip.
+rke2_allow_minor_skip: false
+
 # ----------------------------------------------------------------------------
 # Installation mode
 # ----------------------------------------------------------------------------
@@ -340,6 +345,8 @@ rke2_cert_rotation_stagger_minutes: 30
 # ----------------------------------------------------------------------------
 # Additional packages
 # ----------------------------------------------------------------------------
+# curl is skipped where /usr/bin/curl exists: EL9 curl-minimal conflicts with
+# the curl package.
 rke2_additional_packages:
   - curl      # required
   - iptables  # required

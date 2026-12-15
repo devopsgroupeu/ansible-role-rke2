@@ -78,6 +78,15 @@ argument_specs:
           Allow installing a version older than what is currently installed.
           Set true only when a deliberate rollback is required.
 
+      rke2_allow_minor_skip:
+        type: bool
+        required: false
+        default: false
+        description: >
+          Allow an upgrade that skips a Kubernetes minor version (e.g. v1.35
+          to v1.37). Kubernetes upgrades one minor version at a time and RKE2
+          does not stop a skip, so by default the role fails.
+
       # -----------------------------------------------------------------------
       # Installation mode
       # -----------------------------------------------------------------------
@@ -763,6 +772,8 @@ argument_specs:
           - iptables
         description: >
           OS packages to install before RKE2. curl and iptables are required.
+          curl is skipped where /usr/bin/curl exists (curl-minimal on EL9
+          conflicts with the curl package).
           Add extras such as jq or htop here.
 
       rke2_longhorn_prerequisites:
@@ -1008,8 +1019,8 @@ argument_specs:
         required: false
         default: true
         description: >
-          Health-gate the restart handlers. Each server restart (one server at
-          a time) waits for https://127.0.0.1:9345/ping and for the node to be
+          Health-gate the restart handlers and the upgrade of a node that
+          already runs RKE2. Each server restart (one server at a time) waits for https://127.0.0.1:9345/ping and for the node to be
           Ready before the next server restarts; each agent restart waits for
           the kubelet port 10250. Before it restarts, each server checks that
           every other server answers
@@ -1024,8 +1035,9 @@ argument_specs:
         required: false
         default: 1
         description: >
-          Maximum number of agents restarted at the same time when their
-          config or version changes. Servers always restart one at a time.
+          Maximum number of agents restarted, or upgraded and restarted, at
+          the same time when their config or version changes. Servers always
+          restart and upgrade one at a time, and before any agent.
 
       # -----------------------------------------------------------------------
       # Hardening

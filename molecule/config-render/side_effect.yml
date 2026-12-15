@@ -119,6 +119,49 @@
             that: ansible_failed_result.msg is search('ingress-nginx[+]traefik')
             fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
 
+# The mock binary reports v1.37.3: v1.38 is the next minor, v1.39 skips one.
+- name: Refuse an upgrade that skips a Kubernetes minor version
+  hosts: server_nodes
+  gather_facts: false
+  tasks:
+    - name: Run the version tasks with a target two minors ahead
+      block:
+        - name: Include the version tasks
+          ansible.builtin.include_role:
+            name: ansible-role-rke2
+            tasks_from: version.yml
+          vars:
+            rke2_version: v1.39.0+rke2r1
+
+        - name: Fail when the guard did not fire
+          ansible.builtin.fail:
+            msg: an upgrade from v1.37 to v1.39 was not refused
+      rescue:
+        - name: Assert the minor skip guard fired
+          ansible.builtin.assert:
+            that: ansible_failed_result.msg is search('Upgrade to v1[.]38 first')
+            fail_msg: "unexpected failure: {{ ansible_failed_result.msg }}"
+
+    - name: Accept the next minor version
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: version.yml
+      vars:
+        rke2_version: v1.38.0+rke2r1
+
+    - name: Accept a skip with rke2_allow_minor_skip
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: version.yml
+      vars:
+        rke2_version: v1.39.0+rke2r1
+        rke2_allow_minor_skip: true
+
+    - name: Resolve the installed version again for the next plays
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: version.yml
+
 - name: Reject rke2_extra_config keys the role already renders
   hosts: server_nodes
   gather_facts: false
@@ -307,6 +350,70 @@
           - (_reg_commented.content | b64decode) is search('(?m)^# docker.io mirror$')
           - "'docker.io' in (_reg_commented.content | b64decode | from_yaml).mirrors"
         fail_msg: a registry configuration that starts with a comment was not written
+
+# With no proxy set, the role removes /etc/default/rke2-server only when it
+# wrote the file (marker line). The converge's file is restored for verify.yml.
+- name: Remove only the proxy env file this role wrote
+  hosts: server_nodes
+  gather_facts: false
+  vars:
+    rke2_handler_wait_for_ready: false
+  tasks:
+    - name: Keep a copy of the converge's proxy env file
+      ansible.builtin.copy:
+        src: /etc/default/rke2-server
+        dest: /root/rke2-server.env
+        remote_src: true
+        mode: "0600"
+
+    - name: Write an env file managed elsewhere
+      ansible.builtin.copy:
+        dest: /etc/default/rke2-server
+        content: "RKE2_EXTRA=kept\n"
+        mode: "0600"
+
+    - name: Run the proxy tasks with no proxy set
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: proxy_setup.yml
+
+    - name: Stat the env file managed elsewhere
+      ansible.builtin.stat:
+        path: /etc/default/rke2-server
+      register: _foreign_env
+
+    - name: Put the converge's proxy env file back
+      ansible.builtin.copy:
+        src: /root/rke2-server.env
+        dest: /etc/default/rke2-server
+        remote_src: true
+        mode: "0600"
+
+    - name: Run the proxy tasks with no proxy set again
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: proxy_setup.yml
+
+    - name: Stat the env file this role wrote
+      ansible.builtin.stat:
+        path: /etc/default/rke2-server
+      register: _own_env
+
+    - name: Assert only the file this role wrote was removed
+      ansible.builtin.assert:
+        that:
+          - _foreign_env.stat.exists
+          - not _own_env.stat.exists
+        fail_msg: >-
+          env file managed elsewhere kept: {{ _foreign_env.stat.exists }},
+          env file of this role removed: {{ not _own_env.stat.exists }}
+
+    - name: Restore the converge's proxy env file
+      ansible.builtin.copy:
+        src: /root/rke2-server.env
+        dest: /etc/default/rke2-server
+        remote_src: true
+        mode: "0600"
 
 # Air-gap staging: the artifact names follow the node architecture and the
 # extra image tarballs are staged next to them for get.rke2.io.

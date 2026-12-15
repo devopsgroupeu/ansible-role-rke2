@@ -39,7 +39,9 @@
     - _rke2_install_needed | bool
 
 # The installer gets the resolved version, see the server install tasks.
-- name: Install or upgrade RKE2 agent (internet)
+# These two install a new node, which starts only after its config is
+# written, so they notify no restart. An installed node is upgraded at the end.
+- name: Install RKE2 agent (internet)
   ansible.builtin.command: sh /tmp/rke2-install.sh
   environment:
     INSTALL_RKE2_VERSION: "{{ _rke2_target_version }}"
@@ -47,12 +49,11 @@
     INSTALL_RKE2_TYPE: "agent"
     INSTALL_RKE2_METHOD: "{{ rke2_install_method }}"
   changed_when: true
-  notify: Restart rke2-agent
   when:
     - not (rke2_airgapped | default(false) | bool)
-    - _rke2_install_needed | bool
+    - _rke2_current_version == 'not_installed'
 
-- name: Install or upgrade RKE2 agent (air-gapped)
+- name: Install RKE2 agent (air-gapped)
   ansible.builtin.command: sh /tmp/rke2-install.sh
   environment:
     INSTALL_RKE2_VERSION: "{{ _rke2_target_version }}"
@@ -62,10 +63,9 @@
     INSTALL_RKE2_ARTIFACT_PATH: "{{ '/tmp/rke2-artifacts' if rke2_airgapped_artifacts_dir | length > 0 else '' }}"
     INSTALL_RKE2_AGENT_IMAGES_DIR: "{{ rke2_data_dir }}/agent/images"
   changed_when: true
-  notify: Restart rke2-agent
   when:
     - rke2_airgapped | default(false) | bool
-    - _rke2_install_needed | bool
+    - _rke2_current_version == 'not_installed'
 
 - name: Ensure /etc/rancher/rke2 directory exists
   ansible.builtin.file:
@@ -123,3 +123,30 @@
     enabled: true
     daemon_reload: true
   when: not (ansible_check_mode and _rke2_install_needed | bool)
+
+# An upgrade of a running agent, as for the servers (server.yml): install and
+# restart in one task, rke2_agent_restart_throttle agents at a time (the
+# restart handler's throttle), waiting for the kubelet port. Agents reach
+# this task only after every server finished server.yml.
+- name: Upgrade RKE2 on a running agent, rke2_agent_restart_throttle at a time
+  ansible.builtin.shell:
+    cmd: "{{ lookup('ansible.builtin.template', 'rke2-restart.sh.j2') }}"
+    executable: /bin/bash
+  vars:
+    _rke2_restart_service: rke2-agent
+    _rke2_restart_install: sh /tmp/rke2-install.sh
+  environment:
+    INSTALL_RKE2_VERSION: "{{ _rke2_target_version }}"
+    INSTALL_RKE2_CHANNEL: "{{ rke2_channel if (rke2_version | default('') | length == 0) else '' }}"
+    INSTALL_RKE2_TYPE: "agent"
+    INSTALL_RKE2_METHOD: "{{ rke2_install_method }}"
+    INSTALL_RKE2_ARTIFACT_PATH: >-
+      {{ '/tmp/rke2-artifacts' if (rke2_airgapped | default(false) | bool
+         and rke2_airgapped_artifacts_dir | length > 0) else '' }}
+    INSTALL_RKE2_AGENT_IMAGES_DIR: "{{ (rke2_data_dir ~ '/agent/images') if rke2_airgapped | default(false) | bool else '' }}"
+  throttle: "{{ rke2_agent_restart_throttle }}"
+  changed_when: true
+  register: _rke2_agent_upgraded
+  when:
+    - _rke2_install_needed | bool
+    - _rke2_current_version != 'not_installed'

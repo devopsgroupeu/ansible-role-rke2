@@ -7,7 +7,8 @@
     # The mock rke2-server is a oneshot unit without a supervisor or kubectl,
     # so the health-gated restart waits are exercised in config-render-ha.
     rke2_handler_wait_for_ready: false
-    rke2_additional_packages: []
+    # No rke2_additional_packages: the default list must install on Rocky
+    # Linux 9, whose image ships curl-minimal (conflicts with curl).
     rke2_http_proxy: "http://proxy.example.com:3128"
     rke2_https_proxy: "http://proxy.example.com:3128"
     rke2_no_proxy: "127.0.0.1,localhost,.svc,.cluster.local"

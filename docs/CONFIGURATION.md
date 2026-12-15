@@ -51,6 +51,7 @@ rke2-images-*.linux-<arch>.tar.zst # optional, see rke2_airgapped_additional_ima
 | `rke2_cluster_token` | `""` | Pre-set cluster token. When empty the role reads the `node-token` that RKE2 creates on the bootstrap server. Set this to a value from Vault for a fully declarative, auditable cluster token; the bootstrap server is configured with it too, and the role fails when it differs from the token of an existing cluster (rotate with `rke2 token rotate` first). |
 | `rke2_agent_token` | `""` | Optional separate token for agent nodes. When set, agents use this instead of `rke2_cluster_token` (less cluster access). Define it for all hosts; a value scoped to `server_nodes` only is still honoured on agents. |
 | `rke2_allow_downgrade` | `false` | Allow installing a version older than what is currently installed. Default `false` protects against accidental rollbacks. |
+| `rke2_allow_minor_skip` | `false` | Allow an upgrade that skips a Kubernetes minor version. Kubernetes supports one minor version per upgrade and RKE2 does not stop a skip, so by default the role fails when the target minor is more than one above the installed minor (or the major changes). Upgrade through each minor instead. |
 
 ---
 
@@ -65,7 +66,7 @@ rke2-images-*.linux-<arch>.tar.zst # optional, see rke2_airgapped_additional_ima
 | `rke2_containerd_https_proxy` | `""` | HTTPS proxy for containerd. |
 | `rke2_containerd_no_proxy` | `""` | No-proxy list for containerd. |
 
-Setting any of these variables, including only a containerd one, writes `/etc/default/rke2-server` or `/etc/default/rke2-agent` with mode 0600 (proxy URLs may carry credentials). With none set, the file is removed.
+Setting any of these variables, including only a containerd one, writes `/etc/default/rke2-server` or `/etc/default/rke2-agent` with mode 0600 (proxy URLs may carry credentials). With none set, the file is removed when this role wrote it (it carries the `# Managed by Ansible - ansible-role-rke2` line); a file managed elsewhere is left alone.
 
 **Example:**
 
@@ -372,7 +373,7 @@ rke2_private_registries_config: |
 
 | Variable | Default | Description |
 |---|---|---|
-| `rke2_additional_packages` | `[curl, iptables]` | System packages installed before RKE2. `curl` and `iptables` are required. |
+| `rke2_additional_packages` | `[curl, iptables]` | System packages installed before RKE2. `curl` and `iptables` are required. `curl` is skipped where `/usr/bin/curl` exists, so EL9 hosts with `curl-minimal` (which conflicts with the `curl` package) work with the default. |
 | `rke2_longhorn_prerequisites` | `false` | Install the Longhorn node prerequisites on servers and agents: the iSCSI initiator (`open-iscsi` on Debian/Ubuntu, `iscsi-initiator-utils` on EL) with `iscsid` enabled and started and `iscsi_tcp` loaded at boot (`/etc/modules-load.d/longhorn.conf`), and the NFSv4 client (`nfs-common` / `nfs-utils`). It also writes `/etc/multipath/conf.d/longhorn.conf`, which keeps `multipathd` off `sd*` devices (Longhorn volumes), and restarts `multipathd` only if it is running. `false` touches none of it. |
 
 ---
@@ -437,8 +438,8 @@ rke2_kubelet_args:
 | `rke2_drain_additional_args` | `"--timeout=120s"` | Additional arguments passed to `kubectl drain`. |
 | `rke2_drain_force` | `false` | Pass `--force` to `kubectl drain`, evicting pods not managed by a ReplicaSet/Job/DaemonSet. Off by default. |
 | `rke2_wait_for_all_pods_to_be_ready` | `false` | After uncordoning a node, wait for all pods to reach Running or Succeeded phase before proceeding to the next node. |
-| `rke2_handler_wait_for_ready` | `true` | Health-gate the restart handlers. Servers restart one at a time; each restart waits for `https://127.0.0.1:9345/ping` and for the node to be Ready before the next server restarts. Agent restarts wait for the kubelet port 10250. Before it restarts, each server checks that every other server answers `https://<private_ip or ansible_host>:9345/ping` (every server that held etcd data when the batch started, or is in the batch: with `serial: 1`, servers of later batches that are not installed yet are skipped) and refuses to restart otherwise, so a server that did not come back stops the remaining server restarts. Other failures (a NotReady server, a failed agent) fail only that host; use `serial: 1` to stop at the first failure. Set `false` only when nodes cannot answer these probes (render-only test containers). |
-| `rke2_agent_restart_throttle` | `1` | Maximum number of agents restarted at the same time when their config or version changes. |
+| `rke2_handler_wait_for_ready` | `true` | Health-gate the restart handlers and the upgrade of a node that already runs RKE2 (install and restart in one task, so the RPM's in-transaction restart never hits two servers at once). Servers restart one at a time; each restart waits for `https://127.0.0.1:9345/ping` and for the node to be Ready before the next server restarts. Agent restarts wait for the kubelet port 10250. Before it restarts, each server checks that every other server answers `https://<private_ip or ansible_host>:9345/ping` (every server that held etcd data when the batch started, or is in the batch: with `serial: 1`, servers of later batches that are not installed yet are skipped) and refuses to restart otherwise, so a server that did not come back stops the remaining server restarts. Other failures (a NotReady server, a failed agent) fail only that host; use `serial: 1` to stop at the first failure. Set `false` only when nodes cannot answer these probes (render-only test containers). |
+| `rke2_agent_restart_throttle` | `1` | Maximum number of agents restarted, or upgraded and restarted, at the same time when their config or version changes. Agents upgrade after every server. |
 
 ---
 

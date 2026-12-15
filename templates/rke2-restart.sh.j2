@@ -1,0 +1,105 @@
+{#
+  Health-gated restart of one node, shared by the restart handlers and the
+  upgrade of a running node (server.yml, agent.yml). Rendered with:
+    _rke2_restart_service  rke2-server or rke2-agent
+    _rke2_restart_install  install command to run first (upgrade), or empty
+
+  Servers: first check that every other server's supervisor answers /ping (at
+  its private_ip, else ansible_host, as for the keepalived peers) and refuse
+  to restart otherwise, so a server that did not come back (or was already
+  down) stops the rollout instead of costing etcd its quorum. It checks the
+  servers that held etcd data (or could not be checked) when this batch
+  started, plus the servers of this batch: with serial: 1, a server of a later
+  batch that is not installed yet is no etcd member and has no supervisor to
+  answer. Then, if this server's etcd member leads the cluster, hand the
+  leadership to another started member. After the restart, wait for the
+  supervisor /ping and the node Ready condition. Agents: wait for the kubelet
+  port.
+#}
+{% set _server = _rke2_restart_service == 'rke2-server' %}
+{% set _wait = rke2_handler_wait_for_ready | bool %}
+set -o pipefail
+{% if _server %}
+node="{{ rke2_node_name | default('') }}"
+[ -n "${node}" ] || node="$(hostname | tr '[:upper:]' '[:lower:]')"
+{% endif %}
+{% if _server and _wait %}
+peer_up() {
+  for _ in $(seq 1 6); do
+    curl -ksf --max-time 5 -o /dev/null "$1" && return 0
+    sleep 5
+  done
+  return 1
+}
+{% set _peers = (_rke2_etcd_holders + _rke2_etcd_unknown + ansible_play_batch)
+                if _rke2_etcd_holders is defined and _rke2_etcd_unknown is defined
+                else groups['server_nodes'] | default([]) %}
+{% for peer in groups['server_nodes'] | default([]) if peer != inventory_hostname and peer in _peers %}
+{% set addr = hostvars[peer]['private_ip'] | default(hostvars[peer]['ansible_host'] | default(peer)) | string %}
+{% set url = 'https://' ~ (('[' ~ addr ~ ']') if ':' in addr else addr) ~ ':9345/ping' %}
+peer_up {{ url | quote }} \
+  || { echo "not restarting rke2-server: {{ peer }} does not answer {{ url }}; restarting this server too could break the etcd quorum" >&2; exit 1; }
+{% endfor %}
+{% endif %}
+{% if _server %}
+# An upgrade replaces the etcd static pod. When the etcd leader stops, the
+# cluster has no leader until the election timeout, and every API server
+# stalls for seconds (seen live on RKE2 upgrades). So a leading member hands
+# the leadership to another started member first. Best effort: when that
+# fails, the restart goes ahead and only costs the stall.
+etcd_tls={{ (rke2_data_dir ~ '/server/tls/etcd') | quote }}
+etcdctl_local() {
+  timeout 30 {{ rke2_data_dir }}/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml \
+    -n kube-system exec "etcd-${node}" -- etcdctl --cacert "${etcd_tls}/server-ca.crt" \
+    --cert "${etcd_tls}/server-client.crt" --key "${etcd_tls}/server-client.key" "$@"
+}
+status="$(etcdctl_local endpoint status -w fields 2>/dev/null || true)"
+member="$(sed -n 's/^"MemberID" : \([0-9]*\)$/\1/p' <<<"${status}")"
+leader="$(sed -n 's/^"Leader" : \([0-9]*\)$/\1/p' <<<"${status}")"
+if [ -n "${member}" ] && [ "${member}" = "${leader}" ]; then
+  # -w simple prints member IDs in hex, as move-leader takes them.
+  self="$(etcdctl_local endpoint status -w simple 2>/dev/null | awk -F', ' 'NR == 1 {print $2}')"
+  target="$(etcdctl_local member list -w simple 2>/dev/null \
+    | awk -F', ' -v self="${self}" '$2 == "started" && $6 == "false" && $1 != self {print $1; exit}')"
+  if [ -z "${self}" ] || [ -z "${target}" ] || ! etcdctl_local move-leader "${target}"; then
+    echo "could not hand the etcd leadership of ${node} to another member; the API may stall while it restarts" >&2
+  fi
+fi
+{% endif %}
+{% if _rke2_restart_install | default('') | length > 0 %}
+# The RPM restarts a running service inside the package transaction
+# (%systemd_postun_with_restart); the tarball does not. Restart only when the
+# install did not, so the node restarts once.
+before="$(systemctl show {{ _rke2_restart_service }} -p InvocationID --value)"
+{{ _rke2_restart_install }} \
+  || { echo "the RKE2 install failed; {{ _rke2_restart_service }} was not restarted by this role" >&2; exit 1; }
+systemctl daemon-reload
+[ "$(systemctl show {{ _rke2_restart_service }} -p InvocationID --value)" != "${before}" ] \
+  || systemctl restart {{ _rke2_restart_service }}
+{% else %}
+systemctl daemon-reload
+systemctl restart {{ _rke2_restart_service }}
+{% endif %}
+{% if _wait and _server %}
+for _ in $(seq 1 60); do
+  curl -ksf --max-time 5 -o /dev/null https://127.0.0.1:9345/ping && break
+  sleep 5
+done
+curl -ksf --max-time 5 -o /dev/null https://127.0.0.1:9345/ping \
+  || { echo "rke2-server supervisor did not answer https://127.0.0.1:9345/ping" >&2; exit 1; }
+for _ in $(seq 1 120); do
+  ready="$({{ rke2_data_dir }}/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml \
+    get node "${node}" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
+  [ "${ready}" = "True" ] && exit 0
+  sleep 5
+done
+echo "node ${node} did not become Ready after the restart" >&2
+exit 1
+{% elif _wait %}
+for _ in $(seq 1 60); do
+  timeout 5 bash -c '</dev/tcp/127.0.0.1/10250' 2>/dev/null && exit 0
+  sleep 5
+done
+echo "kubelet did not open port 10250 after the rke2-agent restart" >&2
+exit 1
+{% endif %}

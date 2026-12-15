@@ -217,10 +217,20 @@
 
 # The agent's container hostname (rke2-agent1-host) differs from the name it
 # registers with (inventory_hostname), so a hostname-based name would be wrong.
+# The node reports NotReady once after the restart: the wait must not take
+# the NotReady status for Ready.
 - name: Rolling restart of an agent uses its registered node name
   hosts: agent_nodes
   gather_facts: true
   tasks:
+    # On the server rolling_restart drives kubectl from (same expression).
+    - name: Report the node NotReady on the next kubectl call
+      ansible.builtin.copy:
+        dest: /tmp/rke2-mock-notready
+        content: "1"
+        mode: "0644"
+      delegate_to: "{{ (groups['server_nodes'] | difference([inventory_hostname]))[0] }}"
+
     - name: Run the rolling restart on the agent
       ansible.builtin.include_role:
         name: ansible-role-rke2
@@ -244,10 +254,12 @@
         that:
           - ansible_facts['nodename'] != _registered
           - _rke2_node_name == _registered
-          - (_kubectl_log.content | b64decode) is search('get node ' ~ _registered ~ ' --no-headers')
+          - (_kubectl_log.content | b64decode) is search('get node ' ~ _registered ~ ' -o jsonpath=')
+          - _node_status.attempts | default(1) > 1
         fail_msg: >-
           rolling_restart used {{ _rke2_node_name }}, the agent registered as {{ _registered }}
-          (hostname {{ ansible_facts['nodename'] }})
+          (hostname {{ ansible_facts['nodename'] }}), and checked Ready
+          {{ _node_status.attempts | default(1) }} time(s) (a NotReady node counted as Ready)
 
 # throttle alone still runs the restart handler on every server after one of
 # them failed. The handler refuses to restart while another server's
@@ -379,6 +391,25 @@
       ansible.builtin.assert:
         that: _started_after.stdout != _started_before.stdout
         fail_msg: rke2-server did not restart on {{ inventory_hostname }}
+
+# When the etcd leader stops, every API server stalls until a new leader is
+# elected. The restart script hands the leadership of a leading member to a
+# started voter before the restart (the mock etcdctl offers dddd), and leaves
+# a follower alone.
+- name: Hand the etcd leadership over before a server restarts
+  hosts: rke2-server2
+  gather_facts: false
+  tasks:
+    - name: Load the role handlers and check which servers hold etcd data
+      ansible.builtin.include_role:
+        name: ansible-role-rke2
+        tasks_from: bootstrap_check.yml
+
+    - name: Restart a leading and then a following member
+      ansible.builtin.include_tasks: tasks/restart-etcd-member.yml
+      loop: [true, false]
+      loop_control:
+        loop_var: _leads
 
 # The bootstrap server does not depend on the inventory order: the first
 # server that holds etcd data, else the first server, unless
@@ -555,6 +586,225 @@
       loop:
         - /tmp/rke2-bootstrap-case.yaml
         - /tmp/rke2-bootstrap-case-agent.yaml
+
+# An upgrade of running nodes. The mock installer acts like the RPM: it
+# restarts a running service inside the install. Each node must upgrade
+# alone (no two install windows overlap), every server before the agent, and
+# each node must start once: no second restart after the install, and no
+# handler restart for the config change of this converge (it drops the
+# kubelet argument of the second converge).
+- name: Stage the artifacts of an air-gapped upgrade
+  hosts: localhost
+  gather_facts: false
+  vars:
+    _dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/airgap"
+  tasks:
+    - name: Create the artifacts directory
+      ansible.builtin.file:
+        path: "{{ _dir }}"
+        state: directory
+        mode: "0700"
+
+    # A new node (no binary) gets the binary back from /root/rke2.bak.
+    - name: Write the mock installer
+      ansible.builtin.copy:
+        dest: "{{ _dir }}/rke2-install.sh"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "start $(date +%s.%N) ${INSTALL_RKE2_VERSION}" >> /tmp/rke2-mock-install.log
+          [ -e /usr/local/bin/rke2 ] || cp -p /root/rke2.bak /usr/local/bin/rke2
+          systemctl try-restart "rke2-${INSTALL_RKE2_TYPE}"
+          sleep 2
+          echo "end $(date +%s.%N)" >> /tmp/rke2-mock-install.log
+
+    - name: Write empty tarballs and checksums for both architectures
+      ansible.builtin.copy:
+        dest: "{{ _dir }}/{{ item }}"
+        content: ""
+        mode: "0644"
+      loop:
+        - rke2.linux-amd64.tar.gz
+        - sha256sum-amd64.txt
+        - rke2.linux-arm64.tar.gz
+        - sha256sum-arm64.txt
+
+- name: Point the converge at a newer version and the mock installer
+  hosts: server_nodes:agent_nodes
+  gather_facts: false
+  vars:
+    _service: "{{ 'rke2-server' if 'server_nodes' in group_names else 'rke2-agent' }}"
+  tasks:
+    - name: Forget the bootstrap server chosen earlier in this run
+      ansible.builtin.set_fact:
+        _rke2_run_bootstrap_server: ""
+      delegate_to: localhost
+      delegate_facts: true
+      run_once: true
+
+    - name: Remove the logs of an earlier run
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /tmp/rke2-mock-install.log
+        - /tmp/rke2-starts.log
+
+    - name: Create the drop-in directory of the RKE2 service
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ _service }}.service.d"
+        state: directory
+        mode: "0755"
+
+    - name: Log every start of the RKE2 service
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ _service }}.service.d/log-starts.conf"
+        mode: "0644"
+        content: |
+          [Service]
+          ExecStartPre=/bin/sh -c 'echo started >> /tmp/rke2-starts.log'
+
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    - name: Keep a copy of the mock binary
+      ansible.builtin.copy:
+        src: /usr/local/bin/rke2
+        dest: /root/rke2.bak
+        remote_src: true
+        mode: "0755"
+
+    # Facts win over the play vars of converge.yml.
+    - name: Set the upgrade variables
+      ansible.builtin.set_fact:
+        rke2_version: v1.37.4+rke2r1
+        rke2_airgapped: true
+        rke2_airgapped_artifacts_dir: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/airgap"
+
+- name: Converge with the newer version
+  ansible.builtin.import_playbook: converge.yml
+
+- name: Assert the nodes upgraded one at a time, servers first, once each
+  hosts: server_nodes:agent_nodes
+  gather_facts: false
+  tasks:
+    - name: Read the install and start logs
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /tmp/rke2-mock-install.log
+        - /tmp/rke2-starts.log
+      register: _logs
+
+    - name: Parse the install window
+      vars:
+        _log: "{{ _logs.results[0].content | b64decode }}"
+      ansible.builtin.set_fact:
+        _window:
+          runs: "{{ _log | regex_findall('(?m)^start ') | length }}"
+          start: "{{ _log | regex_search('(?m)^start ([0-9.]+)', '\\1') | first }}"
+          end: "{{ _log | regex_search('(?m)^end ([0-9.]+)', '\\1') | first }}"
+          version: "{{ _log | regex_search('(?m)^start [0-9.]+ (\\S+)', '\\1') | first }}"
+          starts: "{{ _logs.results[1].content | b64decode | regex_findall('(?m)^started$') | length }}"
+
+    - name: Assert one install of the new version and one start per node
+      ansible.builtin.assert:
+        that:
+          - _window.runs | int == 1
+          - _window.version == 'v1.37.4+rke2r1'
+          - _window.starts | int == 1
+        fail_msg: >-
+          {{ inventory_hostname }}: {{ _window.runs }} install(s) of {{ _window.version }},
+          {{ _window.starts }} start(s) of the service (expected one each)
+
+    # The servers in start order, then the agent: each install must start
+    # after the previous one ended, so an agent before a server fails too.
+    - name: Assert no two installs overlapped and the servers went first
+      vars:
+        _servers: "{{ groups['server_nodes'] | map('extract', hostvars, '_window') | sort(attribute='start') }}"
+        _agents: "{{ groups['agent_nodes'] | map('extract', hostvars, '_window') | sort(attribute='start') }}"
+        _all: "{{ _servers + _agents }}"
+        _overlaps: >-
+          {% set ns = namespace(n=0) %}
+          {% for w in _all[1:] %}
+          {% if (w.start | float) < (_all[loop.index0].end | float) %}{% set ns.n = ns.n + 1 %}{% endif %}
+          {% endfor %}
+          {{ ns.n }}
+      ansible.builtin.assert:
+        that:
+          - _all | length == 4
+          - _overlaps | int == 0
+        fail_msg: "installs overlapped or an agent went before a server: {{ _all }}"
+      run_once: true
+
+# A new node starts once: installed, configured, started, and not restarted
+# again by the handler. The agent stands in for one: stopped, no binary.
+- name: Turn the agent into a new node
+  hosts: agent_nodes
+  gather_facts: false
+  tasks:
+    - name: Stop rke2-agent
+      ansible.builtin.systemd_service:
+        name: rke2-agent
+        state: stopped
+
+    - name: Remove the binary and the logs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /usr/local/bin/rke2
+        - /tmp/rke2-mock-install.log
+        - /tmp/rke2-starts.log
+
+- name: Converge the new agent
+  ansible.builtin.import_playbook: converge.yml
+  vars:
+    rke2_converge_hosts: agent_nodes
+
+- name: Assert the new agent was installed and started once
+  hosts: agent_nodes
+  gather_facts: false
+  tasks:
+    - name: Read the install and start logs
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /tmp/rke2-mock-install.log
+        - /tmp/rke2-starts.log
+      register: _logs
+
+    - name: Assert one install and one start
+      vars:
+        _installs: "{{ _logs.results[0].content | b64decode | regex_findall('(?m)^start ') | length }}"
+        _starts: "{{ _logs.results[1].content | b64decode | regex_findall('(?m)^started$') | length }}"
+      ansible.builtin.assert:
+        that:
+          - _installs | int == 1
+          - _starts | int == 1
+        fail_msg: "the new agent was installed {{ _installs }} time(s) and started {{ _starts }} time(s), expected once each"
+
+- name: Restore the converge variables and the services
+  hosts: server_nodes:agent_nodes
+  gather_facts: false
+  vars:
+    _service: "{{ 'rke2-server' if 'server_nodes' in group_names else 'rke2-agent' }}"
+  tasks:
+    - name: Restore the version and the online install
+      ansible.builtin.set_fact:
+        rke2_version: v1.37.3+rke2r1
+        rke2_airgapped: false
+        rke2_airgapped_artifacts_dir: ""
+
+    - name: Remove the start log drop-in
+      ansible.builtin.file:
+        path: "/etc/systemd/system/{{ _service }}.service.d/log-starts.conf"
+        state: absent
+
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
 
 # Last on purpose: add_host changes the inventory for the rest of this run.
 # A server that is down must not end the play for the other hosts: the
